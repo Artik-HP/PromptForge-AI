@@ -114,6 +114,27 @@ class DesktopTest {
         assertEquals(1, reopened.readArchive().first.prompts.size)
     }
 
+    @Test fun appBuilderDraftSurvivesARestartAndSavesPhasesAsAProject() {
+        val model = DesktopModel(DesktopStore(directory), DesktopKeys(directory), scope) { _, _ -> Synthetic(free, "") }
+        waitFor(model) { it.ready }
+        val spec = AppSpec(name = "Вымышленный трекер", idea = "Учёт вымышленных задач.", platforms = setOf(AppPlatform.WINDOWS),
+            features = "Добавить задачу\nОтметить выполненной", layout = AppLayout.PHASES, level = AppLevel.MVP)
+        model.app(spec)
+        model.saveAppPhases()
+        waitFor(model) { it.archive.prompts.size == 6 }
+        val state = model.ui.value
+        val project = state.archive.projects.single()
+        assertEquals("Вымышленный трекер", project.title)
+        assertTrue(state.archive.prompts.all { it.projectId == project.id && it.mode == Mode.BLUEPRINT })
+        assertTrue(state.archive.prompts.first().title.contains("1"))
+        model.flush()
+
+        val reopened = DesktopModel(DesktopStore(directory), DesktopKeys(directory), scope) { _, _ -> Synthetic(free, "") }
+        waitFor(reopened) { it.ready }
+        assertEquals(spec, reopened.ui.value.app)
+        waitFor(reopened) { it.archive.prompts.size == 6 }
+    }
+
     @Test fun eraseRemovesWorkspaceDraftsAndKeysAfterConfirmation() {
         DesktopKeys(directory).put(profile, fictionalKey)
         DesktopStore(directory).writeArchive(Archive(prompts = listOf(Prompt(title = "Удаляемая запись", body = "x"))))

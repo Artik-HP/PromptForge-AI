@@ -25,7 +25,7 @@ class GenerationTest {
 
     @Test fun modesPassSpecializedInstructions() = runTest {
         for (mode in Mode.entries) {
-            val expected = if (mode == Mode.VARIANTS) (1..6).joinToString("\n---\n") { "Вариант $it" } else "Рабочий результат"
+            val expected = sample(mode)
             val provider = MockProvider { expected }
             val plan = engine.plan(input.copy(options = input.options.copy(mode = mode)), listOf(free))
             val result = engine.run(plan, provider, approved = false)
@@ -120,7 +120,7 @@ class GenerationTest {
 
     @Test fun promptEngineRulesApplyOnlyToSinglePromptModes() = runTest {
         for (mode in Mode.entries) {
-            val output = if (mode == Mode.VARIANTS) (1..6).joinToString("\n---\n") { "Вариант $it" } else "Рабочий результат"
+            val output = sample(mode)
             val api = MockProvider { output }
             engine.run(engine.plan(input.copy(options = input.options.copy(mode = mode, tokenEfficient = false)), listOf(free)), api, false)
             val system = api.requests.single().system
@@ -186,6 +186,65 @@ class GenerationTest {
         assertTrue(options.sameInterviewScope(options.copy(budget = "1", format = Format.JSON, tokenEfficient = false)))
         assertFalse(options.sameInterviewScope(options.copy(target = "Claude")))
         assertFalse(options.sameInterviewScope(options.copy(category = "code")))
+    }
+
+    @Test fun promptKindAndTechniquesReachWritingStagesOnly() = runTest {
+        val api = MockProvider { "## Цель\nОпиши товар." }
+        val options = input.options.copy(depth = Depth.MAXIMUM, kind = PromptKind.CODING, examples = true, selfCheck = true)
+        val plan = engine.plan(input.copy(options = options), listOf(free))
+        engine.run(plan, api, false)
+        val byStage = plan.stages.map { it.stage }.zip(api.requests.map { it.system }).toMap()
+        Stage.entries.filter { it in byStage }.forEach { assertTrue(it.name, byStage.getValue(it).contains(PromptKind.CODING.instruction)) }
+        for (stage in listOf(Stage.DRAFT, Stage.FINAL)) {
+            assertTrue(byStage.getValue(stage).contains(EXAMPLES_RULE))
+            assertTrue(byStage.getValue(stage).contains(SELF_CHECK_RULE))
+        }
+        assertFalse(byStage.getValue(Stage.ANALYZE).contains(EXAMPLES_RULE))
+        assertTrue(byStage.getValue(Stage.REVIEW).contains(PROMPT_SHAPE_REVIEW))
+
+        // An audit is a report: no prompt kind and no techniques.
+        val audit = MockProvider { "Оценка 70" }
+        engine.run(engine.plan(input.copy(options = options.copy(mode = Mode.AUDIT, depth = Depth.STANDARD)), listOf(free)), audit, false)
+        assertFalse(audit.requests.single().system.contains(PromptKind.CODING.instruction))
+        assertFalse(audit.requests.single().system.contains(SELF_CHECK_RULE))
+        // The automatic kind adds nothing.
+        val plain = MockProvider { "Готово" }
+        engine.run(engine.plan(input, listOf(free)), plain, false)
+        assertFalse(plain.requests.single().system.contains("Prompt kind:"))
+    }
+
+    @Test fun metaBlueprintAndChainModesStayGroundedAndReturnOnlyThePrompt() = runTest {
+        for (mode in listOf(Mode.META, Mode.BLUEPRINT, Mode.CHAIN)) {
+            val api = MockProvider { sample(mode) }
+            engine.run(engine.plan(input.copy(options = input.options.copy(mode = mode, tokenEfficient = false)), listOf(free)), api, false)
+            val system = api.requests.single().system
+            assertTrue(mode.name, system.contains(GROUNDED_RULE))
+            assertFalse(mode.name, system.contains(PROMPT_ENGINE_RULE))
+            if (mode != Mode.CHAIN) assertTrue(mode.name, system.contains("Return only the finished prompt"))
+        }
+    }
+
+    @Test fun chainNeedsTwoToEightSteps() = runTest {
+        val chain = engine.plan(input.copy(options = input.options.copy(mode = Mode.CHAIN)), listOf(free))
+        val steps = "Step 1: Сбор\nСобери факты.\n---\nStep 2: Текст\nНапиши по {{previous}}."
+        assertEquals(steps, engine.run(chain, MockProvider { steps }, false).body)
+        assertEquals("chain_invalid", runCatching { engine.run(chain, MockProvider { "Один шаг" }, false) }.exceptionOrNull()?.message)
+        val nine = (1..9).joinToString("\n---\n") { "Step $it" }
+        assertEquals("chain_invalid", runCatching { engine.run(chain, MockProvider { nine }, false) }.exceptionOrNull()?.message)
+    }
+
+    @Test fun optionsSavedBeforePromptKindsStillLoad() {
+        val old = """{"mode":"CREATE","depth":"STANDARD","target":"Claude","tokenEfficient":false}"""
+        val options = wireJson.decodeFromString<GenerationOptions>(old)
+        assertEquals(PromptKind.AUTO, options.kind)
+        assertFalse(options.examples || options.selfCheck)
+        assertEquals("Claude", options.target)
+    }
+
+    private fun sample(mode: Mode) = when (mode) {
+        Mode.VARIANTS -> (1..6).joinToString("\n---\n") { "Вариант $it" }
+        Mode.CHAIN -> (1..3).joinToString("\n---\n") { "Step $it: шаг" }
+        else -> "Рабочий результат"
     }
 
     private fun error(action: () -> Unit): String? = runCatching(action).exceptionOrNull()?.message

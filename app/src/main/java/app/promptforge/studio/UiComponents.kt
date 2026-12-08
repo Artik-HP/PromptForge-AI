@@ -164,6 +164,7 @@ fun Glyph(name: String, color: Color, modifier: Modifier) {
             "HISTORY" -> { drawCircle(color, 8.5f * u, point(12, 12), style = Stroke(1.7f * u)); stroke(12, 7, 12, 12); stroke(12, 12, 16, 14) }
             "LIBRARY" -> { box(3, 4, 5, 16); box(10, 4, 5, 16); stroke(17, 5, 21, 20) }
             "MASTER" -> { box(4, 3, 16, 18); stroke(8, 8, 16, 8); stroke(8, 12, 16, 12); stroke(8, 16, 12, 16) }
+            "APP" -> { box(3, 4, 18, 16); stroke(3, 8, 21, 8); stroke(8, 12, 6, 14); stroke(6, 14, 8, 16); stroke(16, 12, 18, 14); stroke(18, 14, 16, 16); stroke(13, 11, 11, 17) }
             "ASSISTANT" -> {
                 box(3, 4, 18, 13)
                 stroke(8, 17, 7, 21); stroke(7, 21, 12, 17)

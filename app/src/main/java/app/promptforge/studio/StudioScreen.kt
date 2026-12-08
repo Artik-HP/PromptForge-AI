@@ -41,9 +41,7 @@ fun StudioScreen(ui: UiState, model: StudioViewModel) {
             }
             Panel {
                 Section(l("Режим работы", "Mode", "Режим роботи"),
-                    l("Создание подходит для черновой идеи. Мастер-промпт строит многоразовую инструкцию с переменными {{…}}. Улучшение и оптимизация сохраняют исходные требования. Аудит выдаёт ориентировочные оценки. Интервью задаёт вопросы перед генерацией.",
-                        "Create starts with a rough idea. Master prompt builds a reusable instruction with {{…}} variables. Improve and Optimize preserve original requirements. Audit returns heuristic scores. Interview asks before drafting.",
-                        "Створення підходить для чернетки ідеї. Майстер-промпт будує багаторазову інструкцію зі змінними {{…}}. Поліпшення й оптимізація зберігають початкові вимоги. Аудит дає орієнтовні оцінки. Інтерв’ю ставить запитання перед створенням."))
+                    modeHelp())
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     Mode.entries.forEach { mode ->
                         FilterChip(selected = mode == options.mode, onClick = { model.options(options.copy(mode = mode)) },
@@ -62,8 +60,11 @@ fun StudioScreen(ui: UiState, model: StudioViewModel) {
                     if (ui.concept.isNotEmpty()) TextButton(onClick = model::clearStudio, enabled = !ui.busy) {
                         Text(l("Очистить черновик", "Clear draft", "Очистити чернетку"))
                     }
-                    if (options.mode == Mode.MASTER) TextButton(onClick = { model.show(Screen.MASTER) }) {
-                        Text(l("Конструктор без AI", "Builder without AI", "Конструктор без AI"))
+                    builderScreen(options.mode)?.let { screen ->
+                        TextButton(onClick = {
+                            if (options.mode == Mode.META && ui.master.blank) model.master(ui.master.copy(kind = MasterKind.META))
+                            model.show(screen)
+                        }) { Text(l("Конструктор без AI", "Builder without AI", "Конструктор без AI")) }
                     }
                 }
             }
@@ -85,6 +86,7 @@ fun StudioScreen(ui: UiState, model: StudioViewModel) {
                     names.keys.toList(), { names.getValue(it) }, enabled = !ui.busy) { model.options(options.copy(category = it)) }
                 if (options.target == "Custom") Field(options.targetContext, { model.options(options.copy(targetContext = it)) },
                     l("Название и возможности цели", "Target name and capabilities", "Назва й можливості цілі"), lines = 2, limit = 3000, enabled = !ui.busy)
+                PromptShape(options, !ui.busy, model::options)
                 if (ui.catalog.isNotEmpty()) {
                     Choice(l("Модель генерации", "Generation model", "Модель генерації"), provider.model.ifBlank { browseModels },
                         ui.catalog, { it.id }, enabled = !ui.busy, itemNote = ::priceLabel) { selected ->

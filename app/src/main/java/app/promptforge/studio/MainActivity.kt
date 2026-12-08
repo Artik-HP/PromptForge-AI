@@ -187,6 +187,7 @@ private fun ForgeApp(ui: UiState, model: StudioViewModel) {
                                     Screen.HISTORY -> HistoryScreen(ui, model)
                                     Screen.LIBRARY -> LibraryScreen(ui, model)
                                     Screen.MASTER -> MasterScreen(ui, model)
+                                    Screen.APP -> AppScreen(ui, model)
                                     Screen.ASSISTANT -> AssistantScreen(ui, model)
                                     Screen.PROJECTS -> ProjectsScreen(ui, model)
                                     Screen.COMPARE -> CompareScreen(ui, model)

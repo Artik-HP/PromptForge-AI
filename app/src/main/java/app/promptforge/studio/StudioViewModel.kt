@@ -45,7 +45,8 @@ data class UiState(
     val assistInput: String = "",
     val assistContext: AssistContext = AssistContext.NONE,
     val assistProposal: AssistPlan? = null,
-    val master: MasterSpec = MasterSpec()
+    val master: MasterSpec = MasterSpec(),
+    val app: AppSpec = AppSpec()
 )
 data class ExportFile(val name: String, val mime: String, val body: String)
 data class TemplateFill(val template: Template, val variables: List<String>)
@@ -62,6 +63,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     private var draftSave: Job? = null
     private var editorSave: Job? = null
     private var masterSave: Job? = null
+    private var appSave: Job? = null
     private var clearingWorkspace = false
     private var incoming: String? = null
     var pendingExport: ExportFile? = null
@@ -72,6 +74,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
             val initialEditor = readRecovery { store.readEditorDraft() }
             readRecovery { store.readChat() }?.let { turns -> state.update { it.copy(chat = turns) } }
             readRecovery { store.readMaster() }?.let { spec -> state.update { it.copy(master = spec) } }
+            readRecovery { store.readApp() }?.let { spec -> state.update { it.copy(app = spec) } }
             store.archive.catch { status("storage") }.collect { archive ->
                 state.update {
                     val previous = connection(it.archive.settings.provider)
@@ -246,6 +249,11 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
             masterSave?.cancel()
             val spec = ui.value.master
             masterSave = work { store.saveMaster(spec) }
+        }
+        if (appSave?.isActive == true) {
+            appSave?.cancel()
+            val spec = ui.value.app
+            appSave = work { store.saveApp(spec) }
         }
     }
     private fun scheduleEditorSave(immediate: Boolean = false) {
@@ -429,7 +437,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
     fun openMaster(text: String) = edit(Prompt(title = titleOf(text), body = text, format = Format.MARKDOWN,
-        mode = Mode.MASTER, projectId = ui.value.projectId))
+        mode = if (ui.value.master.kind == MasterKind.META) Mode.META else Mode.MASTER, projectId = ui.value.projectId))
     fun refineMaster(text: String) {
         val current = ui.value
         proposeStudioDraft(StudioDraft(text, current.options.copy(mode = Mode.MASTER), current.projectId))
@@ -438,6 +446,33 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         require(text.isNotBlank()) { "empty_input" }
         store.put(Template(title = titleOf(text).ifBlank { "Master prompt" }, body = text))
         status("template_added")
+    }
+
+    fun refineMeta(text: String) {
+        val current = ui.value
+        proposeStudioDraft(StudioDraft(text, current.options.copy(mode = Mode.META), current.projectId))
+    }
+
+    // "App from scratch": built offline; saving creates a project with one record per phase.
+    fun app(spec: AppSpec) {
+        state.update { it.copy(app = spec) }
+        if (!ui.value.ready || clearingWorkspace) return
+        appSave?.cancel()
+        appSave = work {
+            delay(350)
+            store.saveApp(spec)
+        }
+    }
+    fun openApp(text: String) = edit(Prompt(title = titleOf(text), body = text, format = Format.MARKDOWN,
+        mode = Mode.BLUEPRINT, category = "code", projectId = ui.value.projectId))
+    fun refineApp(text: String) {
+        val current = ui.value
+        proposeStudioDraft(StudioDraft(text, current.options.copy(mode = Mode.BLUEPRINT, category = "code"), current.projectId))
+    }
+    fun saveAppPhases(language: Language) = work {
+        val (project, prompts) = withContext(Dispatchers.Default) { appRecords(ui.value.app, language) }
+        store.putAll(project, prompts)
+        status("phases_saved")
     }
 
     fun interviewAnswer(question: String, answer: String) {
@@ -622,6 +657,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
             draftSave?.cancelAndJoin()
             editorSave?.cancelAndJoin()
             masterSave?.cancelAndJoin()
+            appSave?.cancelAndJoin()
             withContext(Dispatchers.IO) { keys.clear() }
             store.restore(Archive(), clearStudioDraft = true)
             state.update { UiState(ready = true, status = "deleted") }

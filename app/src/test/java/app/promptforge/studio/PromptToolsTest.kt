@@ -27,6 +27,8 @@ class PromptToolsTest {
         assertEquals(listOf(Hint.MARKERS), checkPrompt(text))
         assertEquals(listOf("[PLACEHOLDER: дата]", "[CHOOSE: строгий | мягкий]"), openMarkers(text))
         assertTrue(openMarkers("Ссылка [PLACEHOLDER без двоеточия] и [placeholder: строчные]").isEmpty())
+        // Instructions that only show the syntax are not gaps.
+        assertTrue(openMarkers("Помечай [PLACEHOLDER: …], [PLACEHOLDER: what is needed] и [CHOOSE: A | B].").isEmpty())
     }
 
     @Test fun tidyRemovesRepeatsAndSurplusBlankLines() {

@@ -169,17 +169,15 @@ fun EditorScreen(ui: UiState, model: StudioViewModel, import: () -> Unit, export
             }, l("Копировать результат", "Copy result", "Копіювати результат"))
         }
         if (checking) {
-            val hints = remember(text.text) { checkPrompt(text.text) }
+            val score = remember(text.text) { scorePrompt(text.text) }
+            val hints = score.hints
             val tidy = remember(text.text, format) { tidyPrompt(text.text, format) }
             AlertDialog(onDismissRequest = { checking = false },
                 title = { Text(l("Локальная проверка", "Local check", "Локальна перевірка")) },
                 text = {
                     Column(Modifier.heightIn(max = 400.dp).verticalScroll(rememberScrollState()),
                         verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text(l("Простые признаки без AI и расходов. Это подсказки, а не оценка качества.",
-                            "Simple signals, no AI and no cost. These are hints, not a quality score.",
-                            "Прості ознаки без AI та витрат. Це підказки, а не оцінка якості."),
-                            style = MaterialTheme.typography.bodySmall)
+                        ScoreSummary(score)
                         if (hints.isEmpty()) Text(l("Явных пробелов не найдено.", "No obvious gaps found.", "Явних прогалин не знайдено."))
                         hints.forEach { Text("• " + it.title.local()) }
                         if (tidy != text.text) Text(l("Можно убрать повторы и пустые строки", "Repeats and blank lines can be removed",

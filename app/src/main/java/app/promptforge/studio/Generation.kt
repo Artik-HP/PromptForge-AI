@@ -56,8 +56,20 @@ internal const val PROMPT_ENGINE_RULE =
 internal const val PROMPT_ENGINE_REVIEW =
     "Also check the draft for: performing the task instead of prompting it, invented facts, missing [PLACEHOLDER: …] for essential unknowns, a layout that does not match the task's complexity, generic filler and any preamble."
 
+/** Meta prompts, chains and app blueprints describe work for other models; they must stay grounded in the source. */
+internal const val GROUNDED_RULE =
+    "Never invent facts, names, numbers or requirements the source does not imply. Mark an essential unknown as [PLACEHOLDER: what is needed]. " +
+        "Never perform the described work yourself. Keep user-given names, values, code and paths verbatim."
+internal const val EXAMPLES_RULE =
+    "Include 1–3 short input → output examples that show the expected result. Label them as examples, keep them consistent with every rule and never let them add new requirements."
+internal const val SELF_CHECK_RULE =
+    "End the prompt with a short checklist (3–6 items) the executing model verifies before it answers: requirements met, format followed, no invented data, open questions stated."
+internal const val PROMPT_SHAPE_REVIEW =
+    "Also check that the requested prompt kind, examples and final checklist are present and correct."
+
 /** Modes whose result is a single prompt and therefore follow [PROMPT_ENGINE_RULE]. */
 val Mode.singlePrompt: Boolean get() = this in setOf(Mode.CREATE, Mode.IMPROVE, Mode.OPTIMIZE, Mode.ADAPT, Mode.INTERVIEW)
+private val groundedModes = setOf(Mode.META, Mode.BLUEPRINT, Mode.CHAIN, Mode.MASTER)
 
 /** The run budget in USD; shared by generation and the assistant. */
 fun runBudget(options: GenerationOptions): BigDecimal =
@@ -168,6 +180,9 @@ class GenerationEngine {
                         if (input.options.mode == Mode.VARIANTS && !input.fragment) {
                             require(splitVariants(text).size == input.options.variants) { "variants_invalid" }
                         }
+                        if (input.options.mode == Mode.CHAIN && !input.fragment) {
+                            require(splitVariants(text).size in 2..8) { "chain_invalid" }
+                        }
                         val format = if (input.fragment) Format.TEXT else input.options.format
                         finalBody = PromptFiles.render(text, format)
                         checkLimit(finalBody, input.options)
@@ -216,6 +231,14 @@ class GenerationEngine {
             val engineRules = options.mode.singlePrompt && !input.fragment
             if (engineRules && stage in setOf(Stage.DRAFT, Stage.FINAL)) appendLine(PROMPT_ENGINE_RULE)
             if (engineRules && stage == Stage.REVIEW) appendLine(PROMPT_ENGINE_REVIEW)
+            val shapes = options.mode.writesPrompt && !input.fragment && stage != Stage.QUESTIONS
+            val writing = stage == Stage.DRAFT || stage == Stage.FINAL
+            if (shapes && options.kind != PromptKind.AUTO) appendLine("Prompt kind: ${options.kind.instruction}")
+            if (shapes && writing && options.mode in groundedModes) appendLine(GROUNDED_RULE)
+            if (shapes && writing && options.examples) appendLine(EXAMPLES_RULE)
+            if (shapes && writing && options.selfCheck) appendLine(SELF_CHECK_RULE)
+            if (shapes && stage == Stage.REVIEW && (options.kind != PromptKind.AUTO || options.examples || options.selfCheck))
+                appendLine(PROMPT_SHAPE_REVIEW)
             if (!input.fragment) appendLine("Technical detail ${options.detail}/3. " + when {
                 efficient || engineRules -> "Add a section only when it changes the result."
                 else -> "Add only relevant sections: title, role, context, task, inputs, requirements, constraints, execution, security, output, quality, verification and done criteria."
@@ -225,7 +248,7 @@ class GenerationEngine {
                 if (options.mode == Mode.AUDIT) appendLine(EFFICIENT_AUDIT_RULE)
                 else {
                     appendLine(EFFICIENT_PROMPT_RULE)
-                    if (options.mode == Mode.VARIANTS) appendLine(EFFICIENT_VARIANTS_RULE)
+                    if (options.mode == Mode.VARIANTS || options.mode == Mode.CHAIN) appendLine(EFFICIENT_VARIANTS_RULE)
                     if (stage == Stage.FINAL && !input.fragment) appendLine("Return only the finished prompt.")
                 }
             }
@@ -242,8 +265,10 @@ class GenerationEngine {
                     else {
                         val goal = if (options.strict) maxOf(30, options.maxChars - 120) else options.maxChars
                         appendLine("Aim for at most $goal Unicode characters. The whole output will be checked locally; do not add an intro or enclosing code fence.")
-                        if (engineRules && !efficient) appendLine("Return only the finished prompt; its first character is the first character of your reply.")
+                        if ((engineRules || options.mode == Mode.META || options.mode == Mode.BLUEPRINT) && !efficient)
+                            appendLine("Return only the finished prompt; its first character is the first character of your reply.")
                         if (options.mode == Mode.VARIANTS) appendLine("Return exactly ${options.variants} variants, separated only by lines containing --- and nothing else. Do not use separator lines inside variants.")
+                        if (options.mode == Mode.CHAIN) appendLine("Return 2–8 steps, separated only by lines containing --- and nothing else. Do not use separator lines inside steps.")
                         when (options.format) {
                             Format.TEXT -> appendLine("Use plain text without Markdown decoration.")
                             Format.SYSTEM -> appendLine("Write as direct system-level instructions addressed to the target assistant.")

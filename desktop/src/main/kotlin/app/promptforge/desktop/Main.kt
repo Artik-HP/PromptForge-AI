@@ -52,7 +52,7 @@ private val dark = darkColorScheme(
 
 /** Screens of the Windows app. Projects, comparison and help stay Android-only for now. */
 val desktopScreens = listOf(Screen.STUDIO, Screen.EDITOR, Screen.HISTORY, Screen.LIBRARY, Screen.MASTER,
-    Screen.ASSISTANT, Screen.ANALYTICS, Screen.SETTINGS)
+    Screen.APP, Screen.ASSISTANT, Screen.ANALYTICS, Screen.SETTINGS)
 
 fun copyText(text: String) = Toolkit.getDefaultToolkit().systemClipboard.setContents(StringSelection(text), null)
 
@@ -104,6 +104,7 @@ fun DesktopApp(model: DesktopModel, window: Frame? = null) {
                                     Screen.HISTORY -> HistoryPane(ui, model)
                                     Screen.LIBRARY -> LibraryPane(ui, model)
                                     Screen.MASTER -> MasterPane(ui, model)
+                                    Screen.APP -> AppPane(ui, model)
                                     Screen.ASSISTANT -> AssistantPane(ui, model)
                                     Screen.ANALYTICS -> AnalyticsPane(ui)
                                     Screen.SETTINGS -> SettingsPane(ui, model, window)

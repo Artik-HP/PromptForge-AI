@@ -27,13 +27,39 @@ operator fun Label.get(language: Language) = when (language) {
 enum class Mode(val title: Label, val instruction: String) {
     CREATE(label("Создание", "Create", "Створення"), "Turn the rough idea into a ready-to-use structured prompt."),
     MASTER(label("Мастер-промпт", "Master prompt", "Майстер-промпт"), "Build a reusable master prompt: a self-contained operating manual for recurring tasks of this kind. Include only relevant parts: role and mission, context, non-negotiable rules, workflow, inputs that change between uses as {{name}} placeholders (at most 8; a name starts with a letter and uses letters, digits, _ or -), output contract, quality checks, and what to do when data is missing or a request is out of scope. Keep the wording stable so it can be reused without edits."),
-    DEVELOP(label("Развитие", "Develop", "Розвиток"), "Develop the concept, evaluate alternatives and risks. Explicitly mark optional proposals and preserve the original goal."),
+    META(label("Мета-промпт", "Meta prompt", "Мета-промпт"), "Build a meta prompt: an instruction that makes another AI model write prompts for a whole family of tasks described in the source. " +
+        "State which prompts it produces and for which target models, the request data it receives as {{name}} placeholders (at most 8), the procedure it follows (classify the request, pick a layout by complexity, draft, self-check), " +
+        "the rules every produced prompt obeys (never perform the task itself, never invent facts, mark essential unknowns as [PLACEHOLDER: what is needed] and unresolvable conflicts as [CHOOSE: A | B], keep user data verbatim, adapt to the target model, no filler or preamble), " +
+        "its output contract (return only the produced prompt unless asked otherwise) and a short checklist it runs before answering."),
+    BLUEPRINT(label("Программа с нуля", "App from scratch", "Програма з нуля"), "Write one prompt that guides an AI coding agent to build the described software from an empty repository to a stable, usable release. " +
+        "Include: purpose and users; platforms and stack (if the stack is not given, ask the agent to propose one with a short justification before coding); every feature with a concrete acceptance check; data and storage; integrations; quality, security and localization requirements; constraints. " +
+        "Then numbered phases, each with goal, tasks and a done check: requirements and plan, project skeleton with build, lint and test commands, data layer, features one at a time with tests, user interface with empty, loading and error states, reliability and security, testing, packaging and release with README and changelog. " +
+        "Add working rules: finish and verify one phase before the next, keep the build green, never commit secrets, do not add unrequested features, report after each phase (what changed, how to verify, what is next). " +
+        "End with a definition of done. If the source already is such a prompt, fill its gaps and keep its structure."),
+    DEVELOP(label("Развитие", "Develop", "Розвиток"),"Develop the concept, evaluate alternatives and risks. Explicitly mark optional proposals and preserve the original goal."),
     IMPROVE(label("Улучшение", "Improve", "Поліпшення"), "Improve the existing prompt, resolve contradictions, preserve explicit requirements and make verification concrete."),
     OPTIMIZE(label("Оптимизация", "Optimize", "Оптимізація"), "Reduce token usage without dropping requirements. Remove redundancy and keep terminology consistent."),
     AUDIT(label("Аудит", "Audit", "Аудит"), "Provide an explicitly heuristic overall 0–100 score. For each dimension give an explained 0–100 score: clarity, completeness, structure, ambiguity, effectiveness, token use, contradictions, feasibility, target fit, verification. Give prioritized concrete improvements."),
     INTERVIEW(label("Интервью", "Interview", "Інтерв’ю"), "Use the supplied question and answer pairs to write a final prompt. Identify important assumptions for unanswered questions."),
     ADAPT(label("Адаптация", "Adapt", "Адаптація"), "Adapt for the target environment. Flag capability assumptions and adapt instructions for supported functionality only."),
-    VARIANTS(label("Варианты", "Variants", "Варіанти"), "Produce distinct prompts in this order as applicable: brief, balanced, detailed, token-optimized, technical, experimental. Label each using a header and separate complete variants using a line of three hyphens.")
+    VARIANTS(label("Варианты", "Variants", "Варіанти"), "Produce distinct prompts in this order as applicable: brief, balanced, detailed, token-optimized, technical, experimental. Label each using a header and separate complete variants using a line of three hyphens."),
+    CHAIN(label("Цепочка", "Chain", "Ланцюжок"), "Split the task into a chain of 2–8 prompts run one after another. Start each step with a header 'Step N: name'. " +
+        "For each step state its single goal, its input (the user's source data or the previous step's result, referenced as {{previous}}), what it must produce and a check of that output. " +
+        "Every step is a standalone prompt that never performs the task in the text itself. The last step assembles the final deliverable. Separate steps using a line of three hyphens and nothing else.")
+}
+
+/** What the resulting prompt is for. It adds conventions of that kind of prompt on top of the mode. */
+enum class PromptKind(val title: Label, val instruction: String) {
+    AUTO(label("Автоматически", "Automatic", "Автоматично"), ""),
+    TASK(label("Задача", "Task", "Завдання"), "A one-off task prompt: action, inputs, requirements, output format and success criteria."),
+    SYSTEM(label("Системный", "System prompt", "Системний"), "A system prompt for a persistent assistant: identity and scope, standing rules, tone, how to handle unclear or out-of-scope requests, response format. Address the assistant directly; no single task."),
+    AGENT(label("Для агента", "Agent", "Для агента"), "A prompt for an autonomous agent: goal, allowed tools and actions, actions that need human approval, step budget, stop conditions, how to report progress and what to do on failure."),
+    CODING(label("Для кода", "Coding", "Для коду"), "A prompt for a coding assistant: language and versions, files or modules in scope and out of scope, interfaces to keep, edge cases, tests to add or run, acceptance criteria and the expected report."),
+    IMAGE(label("Изображение", "Image", "Зображення"), "An image generation prompt: one descriptive paragraph of subject, setting, composition, camera or medium, lighting, colour and style, then aspect ratio and exclusions. No instructions addressed to a chat assistant."),
+    RESEARCH(label("Исследование", "Research", "Дослідження"), "A research prompt: question, scope and period, source quality bar, citation format, how to separate evidence from inference and how to report uncertainty and gaps."),
+    EXTRACTION(label("Извлечение данных", "Data extraction", "Витягування даних"), "An extraction or classification prompt: input description, an exact output schema with field types, allowed values, how to mark missing data, and one compact example."),
+    WRITING(label("Текст", "Writing", "Текст"), "A writing prompt: audience, purpose, voice and tone, length, structure, key points that must appear and what to avoid."),
+    ROLEPLAY(label("Диалог и роль", "Conversation", "Діалог і роль"), "A conversational role prompt: persona and expertise, conversation goal, how to ask questions, turn length, boundaries and how to end or hand off.")
 }
 
 enum class Depth(val title: Label, val guideline: String, val requests: Int) {
@@ -122,8 +148,14 @@ data class GenerationOptions(
     val creativity: Float = 0.4f,
     val variants: Int = 6,
     val customFormat: String = "",
-    val tokenEfficient: Boolean = true
+    val tokenEfficient: Boolean = true,
+    val kind: PromptKind = PromptKind.AUTO,
+    val examples: Boolean = false,
+    val selfCheck: Boolean = false
 )
+
+/** Modes whose result is a prompt (or prompts) rather than a report or a concept note. */
+val Mode.writesPrompt: Boolean get() = this != Mode.AUDIT && this != Mode.DEVELOP
 
 @Serializable
 data class Interview(val questions: List<String>, val answers: List<Pair<String, String>> = emptyList())

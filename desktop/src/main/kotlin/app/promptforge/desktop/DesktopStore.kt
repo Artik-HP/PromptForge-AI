@@ -19,7 +19,8 @@ data class DesktopDrafts(
     val interview: Interview? = null,
     val editor: EditorState? = null,
     val master: MasterSpec = MasterSpec(),
-    val chat: List<ChatTurn> = emptyList()
+    val chat: List<ChatTurn> = emptyList(),
+    val app: AppSpec = AppSpec()
 )
 
 @Serializable

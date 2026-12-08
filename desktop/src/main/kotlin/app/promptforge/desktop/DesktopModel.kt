@@ -24,6 +24,7 @@ data class DesktopState(
     val interview: Interview? = null,
     val editor: EditorState? = null,
     val master: MasterSpec = MasterSpec(),
+    val app: AppSpec = AppSpec(),
     val chat: List<ChatTurn> = emptyList(),
     val assistInput: String = "",
     val assistContext: AssistContext = AssistContext.NONE,
@@ -66,7 +67,7 @@ class DesktopModel(
             val (drafts, draftsLost) = withContext(io) { store.readDrafts() }
             state.update {
                 it.copy(ready = true, archive = archive, concept = drafts.concept, options = drafts.options ?: archive.settings.options,
-                    interview = drafts.interview, editor = drafts.editor, master = drafts.master, chat = drafts.chat,
+                    interview = drafts.interview, editor = drafts.editor, master = drafts.master, app = drafts.app, chat = drafts.chat,
                     status = if (archiveLost || draftsLost) "storage_recovered" else null)
             }
             refreshKey()
@@ -95,7 +96,7 @@ class DesktopModel(
         }
     }
     private fun snapshot() = ui.value.let {
-        DesktopDrafts(it.concept, it.options, "", it.interview, it.editor, it.master, it.chat)
+        DesktopDrafts(it.concept, it.options, "", it.interview, it.editor, it.master, it.chat, it.app)
     }
     /** Called when the window closes: writes drafts on the calling thread. */
     fun flush() {
@@ -304,8 +305,23 @@ class DesktopModel(
 
     // Master prompt builder
     fun master(spec: MasterSpec) = changeDrafts { it.copy(master = spec) }
-    fun openMaster(text: String) = openEditor(Prompt(title = titleOf(text), body = text, mode = Mode.MASTER), uncommitted = true)
-    fun refineMaster(text: String) = toStudio(text, ui.value.options.copy(mode = Mode.MASTER))
+    private val masterMode get() = if (ui.value.master.kind == MasterKind.META) Mode.META else Mode.MASTER
+    fun openMaster(text: String) = openEditor(Prompt(title = titleOf(text), body = text, mode = masterMode), uncommitted = true)
+    fun refineMaster(text: String) = toStudio(text, ui.value.options.copy(mode = masterMode))
+
+    // App from scratch
+    fun app(spec: AppSpec) = changeDrafts { it.copy(app = spec) }
+    fun openApp(text: String) = openEditor(Prompt(title = titleOf(text), body = text, mode = Mode.BLUEPRINT, category = "code"), uncommitted = true)
+    fun refineApp(text: String) = toStudio(text, ui.value.options.copy(mode = Mode.BLUEPRINT, category = "code"))
+    fun saveAppPhases() {
+        try {
+            val (project, prompts) = appRecords(ui.value.app, ui.value.archive.settings.language)
+            changeArchive { it.copy(projects = it.projects + project, prompts = prompts + it.prompts) }
+            status("phases_saved")
+        } catch (error: Exception) {
+            status(code(error))
+        }
+    }
     fun masterTemplate(text: String) {
         changeArchive { it.copy(templates = it.templates + Template(title = titleOf(text).ifBlank { "Master prompt" }, body = text)) }
         status("template_added")

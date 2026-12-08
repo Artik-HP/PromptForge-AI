@@ -51,6 +51,7 @@ private val studioDraftKey = stringPreferencesKey("studio-draft")
 private val editorDraftKey = stringPreferencesKey("editor-draft")
 private val chatKey = stringPreferencesKey("assistant-chat")
 private val masterKey = stringPreferencesKey("master-draft")
+private val appKey = stringPreferencesKey("app-draft")
 private const val RESTORE_KIND = "pending-settings"
 
 /** Unreadable settings fall back to defaults instead of blocking the app; the next change rewrites them. */
@@ -78,6 +79,23 @@ class WorkspaceStore(
     suspend fun saveMaster(spec: MasterSpec) = writes.withLock {
         preferences.edit { values ->
             if (spec.blank) values.remove(masterKey) else values[masterKey] = wireJson.encodeToString(spec)
+        }
+    }
+
+    suspend fun readApp(): AppSpec? =
+        preferences.data.first()[appKey]?.let { wireJson.decodeFromString<AppSpec>(it) }
+
+    suspend fun saveApp(spec: AppSpec) = writes.withLock {
+        preferences.edit { values ->
+            if (spec.blank) values.remove(appKey) else values[appKey] = wireJson.encodeToString(spec)
+        }
+    }
+
+    /** Saves the project and the phase prompts in one transaction, so history never shows half a plan. */
+    suspend fun putAll(project: Project, prompts: List<Prompt>) = writes.withLock {
+        db.withTransaction {
+            dao.put(row("project", project.id, project))
+            dao.putAll(prompts.map { row("prompt", it.id, it) })
         }
     }
 
@@ -198,6 +216,7 @@ class WorkspaceStore(
                 it.remove(editorDraftKey)
                 it.remove(chatKey)
                 it.remove(masterKey)
+                it.remove(appKey)
             }
         }
         dao.deleteKind(RESTORE_KIND)

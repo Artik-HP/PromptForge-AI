@@ -7,17 +7,17 @@ plugins {
     id("org.jetbrains.compose")
 }
 
-val appVersion = "1.4.1"
+val appVersion = "1.6.0"
 
 // Platform-independent logic and Compose helpers are compiled from the Android module, not copied.
 val shared = listOf(
     "Domain.kt", "Generation.kt", "Provider.kt", "Formats.kt", "PromptTools.kt", "TemplateVariables.kt",
-    "MasterPrompt.kt", "Assistant.kt", "UiText.kt", "UiComponents.kt"
+    "MasterPrompt.kt", "Assistant.kt", "UiText.kt", "UiComponents.kt", "AppBlueprint.kt", "AppBuilderUi.kt"
 ).map { "app/promptforge/studio/$it" }
 val sharedTests = listOf(
     // RegressionTest stays Android-only: it covers the Android view model.
     "AssistantTest.kt", "FormatsTest.kt", "GenerationTest.kt", "PromptToolsTest.kt", "ProviderTest.kt",
-    "TemplateVariablesTest.kt"
+    "TemplateVariablesTest.kt", "BuilderTest.kt"
 ).map { "app/promptforge/studio/$it" }
 
 sourceSets {

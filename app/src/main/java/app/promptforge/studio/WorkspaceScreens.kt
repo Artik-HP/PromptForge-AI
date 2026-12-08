@@ -104,22 +104,12 @@ fun LibraryScreen(ui: UiState, model: StudioViewModel) {
     val names = mapOf("" to all) + (categories.map { it.key } + ui.archive.categories.map { it.id })
         .associateWith { categoryName(ui.archive, it, language) }
     val saved = ui.archive.templates.associateBy { it.id }
-    val compactId = "seed-token-efficient"
-    val compact = Template(
-        id = compactId,
-        title = l("Короткий и точный промпт", "Short, precise prompt", "Стислий і точний промпт"),
-        body = l(
-            "Составь короткий рабочий промпт по задаче ниже. Сохрани цель, входные данные, ограничения, формат результата и критерии проверки. Удали повторы и очевидные шаги. Добавь пример, только если без него возможна ошибка. Верни только итоговый промпт.\n\nЗадача\n{{задача}}",
-            "Turn the task below into a short, actionable prompt. Keep the goal, inputs, constraints, output format and checks. Remove repetition and obvious steps. Include an example only if it prevents an error. Return only the prompt.\n\nTask\n{{task}}",
-            "Склади стислий робочий промпт за завданням нижче. Збережи мету, вхідні дані, обмеження, формат результату й критерії перевірки. Прибери повтори й очевидні кроки. Додай приклад, лише якщо він запобігає помилці. Поверни лише підсумковий промпт.\n\nЗавдання\n{{завдання}}"
-        ),
-        favorite = saved[compactId]?.favorite ?: false
-    )
+    val ready = builtInTemplates.map { it.template(language, saved[it.id]?.favorite ?: false) }
     val builtIn = categories.map { item ->
         val key = "seed-${item.key}"
         Template(key, item.title[language], item.starter[language], item.key, saved[key]?.favorite ?: false)
     }
-    val templates = (ui.archive.templates.filterNot { it.id.startsWith("seed-") } + compact + builtIn).filter {
+    val templates = (ui.archive.templates.filterNot { it.id.startsWith("seed-") } + ready + builtIn).filter {
         (!favorites || it.favorite) && (category.isBlank() || it.category == category) &&
             (query.isBlank() || it.title.contains(query, true) || it.body.contains(query, true))
     }

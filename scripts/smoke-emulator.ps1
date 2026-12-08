@@ -183,12 +183,12 @@ function Open-More([string]$Item) {
     # The editor has no text that repeats a menu item, so the sheet entry is the only match.
     Tap-Text 'Редактор'
     Tap-Text 'Ещё'
-    Tap-Text $Item
+    Tap-Text $Item 2
 }
 
 function Test-MasterAndAssistant {
     $role = 'Аналитик продаж интернет-магазина'
-    Open-More 'Мастер-промпт'
+    Open-More 'Мастер и мета'
     if (Find-Node (Read-Screen) 'Очистить поля') {
         Tap-Text 'Очистить поля'
         Tap-Text 'Очистить'
@@ -196,7 +196,7 @@ function Test-MasterAndAssistant {
     Tap-Text 'Заполнить примером'
     Get-Node $role | Out-Null
     Start-Studio
-    Open-More 'Мастер-промпт'
+    Open-More 'Мастер и мета'
     Get-Node $role | Out-Null
     $preview = $null
     for ($attempt = 0; $attempt -lt 12 -and !$preview; $attempt++) {
@@ -214,7 +214,7 @@ function Test-MasterAndAssistant {
     Get-Node ('Мастер-промпт: ' + $role) 3 | Out-Null
     Get-Node 'Заполнить и копировать' 4 | Out-Null
     Tap-Text 'Сохранить' 4
-    Open-More 'Мастер-промпт'
+    Open-More 'Мастер и мета'
     Tap-Text 'Очистить поля'
     Tap-Text 'Очистить'
     Get-Node 'Заполнить примером' | Out-Null
@@ -224,6 +224,66 @@ function Test-MasterAndAssistant {
     Tap-Text 'Найди противоречия и пробелы.' 3
     Tap-Text 'Спросить' 4
     Get-Node 'Сохраните ключ OpenRouter в настройках.' | Out-Null
+}
+
+function Find-Containing([string]$Part, [int]$Scroll = 12) {
+    for ($attempt = 0; $attempt -le $Scroll; $attempt++) {
+        $screen = Read-Screen
+        $node = $screen.SelectSingleNode("//node[contains(@text, `"$Part`")]")
+        if ($node) { return $node }
+        $bounds = [regex]::Matches($screen.SelectSingleNode('/hierarchy/node').bounds, '\d+')
+        & $adb -s $Serial shell input swipe ([int]([int]$bounds[2].Value * .965)) ([int]([int]$bounds[3].Value * .70)) ([int]([int]$bounds[2].Value * .965)) ([int]([int]$bounds[3].Value * .29)) 320
+    }
+    throw "Cannot find text containing [$Part]."
+}
+
+function Test-MetaAndAppBuilder {
+    # Meta prompt: the kind switch, its example and the fixed core principles.
+    Open-More 'Мастер и мета'
+    Tap-Text 'Мета-промпт'
+    if (Find-Node (Read-Screen) 'Очистить поля') {
+        Tap-Text 'Очистить поля'
+        Tap-Text 'Очистить'
+    }
+    Tap-Text 'Заполнить примером'
+    Get-Node 'Генератор промптов для карточек товаров' | Out-Null
+    Find-Containing '## Базовые принципы' | Out-Null
+    # The clear button sits above the result; reopening the screen resets the scroll.
+    Tap-Text 'Студия'
+    Open-More 'Мастер и мета'
+    Tap-Text 'Очистить поля'
+    Tap-Text 'Очистить'
+    Tap-Text 'Мастер-промпт'
+
+    # App from scratch: the example survives a restart and saving creates a history record.
+    $title = 'Программа с нуля: Семейный бюджет'
+    Open-More 'Программа с нуля'
+    if (Find-Node (Read-Screen) 'Очистить поля') {
+        Tap-Text 'Очистить поля'
+        Tap-Text 'Очистить'
+    }
+    Tap-Text 'Заполнить примером'
+    Get-Node 'Семейный бюджет' | Out-Null
+    Start-Studio
+    Open-More 'Программа с нуля'
+    Get-Node 'Семейный бюджет' | Out-Null
+    Find-Containing ('# ' + $title) | Out-Null
+    Find-Containing '### Этап 8. Сборка и выпуск' 2 | Out-Null
+    Tap-Text 'Сохранить в проект' 12
+    Get-Node 'Этапы сохранены в историю и в новый проект.' | Out-Null
+    Tap-Text 'Открыть в редакторе' 2
+    Get-Node $title 3 | Out-Null
+    Tap-Text 'Проверить без AI' 4
+    Get-Node 'Локальная проверка' | Out-Null
+    if (!(Read-Screen).SelectSingleNode('//node[starts-with(@text, "Оценка без AI: ")]')) { throw 'The local score is missing.' }
+    Tap-Text 'Закрыть'
+    Tap-Text 'Сохранить' 4
+    Tap-Text 'История'
+    Get-Node $title 3 | Out-Null
+    Open-More 'Программа с нуля'
+    Tap-Text 'Очистить поля'
+    Tap-Text 'Очистить'
+    Get-Node 'Заполнить примером' | Out-Null
 }
 
 $wifi = (& $adb -s $Serial shell settings get global wifi_on).Trim()
@@ -310,7 +370,7 @@ try {
     & $adb -s $Serial shell input text 'Later'
     & $adb -s $Serial shell input keyevent 4
     Tap-Text 'Ещё'
-    Tap-Text 'Сравнение'
+    Tap-Text 'Сравнение' 2
     Tap-Text 'После'
     Get-Node ($editorDraft + 'Later') 3 | Out-Null
     Tap-Text 'Редактор'
@@ -341,10 +401,11 @@ try {
     Test-IncomingText
     Test-EditorTools
     Test-MasterAndAssistant
+    Test-MetaAndAppBuilder
     Tap-Text 'Настройки'
     Get-Node 'Сохранённого ключа нет' 3 | Out-Null
 
-    Write-Output "Offline editor and studio recovery, comparison, history, templates, dialogs, replacement confirmation, shared text, editor tools, master prompt builder and assistant gate passed ($fixture)."
+    Write-Output "Offline editor and studio recovery, comparison, history, templates, dialogs, replacement confirmation, shared text, editor tools, master and meta prompt builder, app-from-scratch builder and assistant gate passed ($fixture)."
 } finally {
     if ($wifi -ne '0') { & $adb -s $Serial shell svc wifi enable }
     if ($mobile -ne '0' -and $mobile -ne 'null') { & $adb -s $Serial shell svc data enable }

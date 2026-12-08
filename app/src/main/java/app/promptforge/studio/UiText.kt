@@ -4,7 +4,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.staticCompositionLocalOf
 
 /** Shared by the Android and Windows apps; each shows the screens it supports. */
-enum class Screen { STUDIO, EDITOR, HISTORY, LIBRARY, MASTER, ASSISTANT, PROJECTS, COMPARE, ANALYTICS, SETTINGS, HELP }
+enum class Screen { STUDIO, EDITOR, HISTORY, LIBRARY, MASTER, APP, ASSISTANT, PROJECTS, COMPARE, ANALYTICS, SETTINGS, HELP }
 
 val LocalLanguage =staticCompositionLocalOf { Language.RU }
 @Composable fun l(ru: String, en: String, uk: String) = label(ru, en, uk)[LocalLanguage.current]
@@ -15,7 +15,8 @@ val Screen.title: Label get() = when (this) {
     Screen.EDITOR -> label("Редактор", "Editor", "Редактор")
     Screen.HISTORY -> label("История", "History", "Історія")
     Screen.LIBRARY -> label("Шаблоны", "Templates", "Шаблони")
-    Screen.MASTER -> label("Мастер-промпт", "Master prompt", "Майстер-промпт")
+    Screen.MASTER -> label("Мастер и мета", "Master & meta", "Майстер і мета")
+    Screen.APP -> label("Программа с нуля", "App from scratch", "Програма з нуля")
     Screen.ASSISTANT -> label("AI-помощник", "AI assistant", "AI-помічник")
     Screen.PROJECTS -> label("Проекты", "Projects", "Проєкти")
     Screen.COMPARE -> label("Сравнение", "Compare", "Порівняння")
@@ -61,6 +62,9 @@ val errorLabels = mapOf(
     "https_required" to label("Введите HTTPS-адрес API без встроенных учётных данных, параметров и якоря.", "Enter an HTTPS API URL without credentials, query or fragment.", "Введіть HTTPS-адресу API без вбудованих облікових даних, параметрів та якоря."),
     "provider_invalid" to label("Проверьте имя и адрес провайдера.", "Check the provider name and URL.", "Перевірте ім’я та адресу провайдера."),
     "questions_invalid" to label("Не удалось разобрать вопросы. Повторите запрос или создайте промпт сразу.", "Could not read the questions. Retry or generate directly.", "Не вдалося розібрати питання. Повторіть запит або створіть промпт одразу."),
+    "chain_invalid" to label("Модель не разделила цепочку на 2–8 шагов. Повторите запрос или выберите другую модель.", "The model did not split the chain into 2–8 steps. Retry or pick another model.", "Модель не поділила ланцюжок на 2–8 кроків. Повторіть запит або виберіть іншу модель."),
+    "app_empty" to label("Опишите идею программы или её название.", "Describe the app idea or give it a name.", "Опишіть ідею програми або її назву."),
+    "phases_saved" to label("Этапы сохранены в историю и в новый проект.", "Phases were saved to history and a new project.", "Етапи збережено в історію та в новий проєкт."),
     "variants_invalid" to label("Модель вернула неверное число вариантов. Повторите запрос или уменьшите число вариантов.", "The model returned the wrong number of variants. Retry or request fewer variants.", "Модель повернула хибну кількість варіантів. Повторіть запит або зменште їхню кількість."),
     "format_invalid" to label("Проверьте синтаксис файла и выбранный формат.", "Check the file syntax and selected format.", "Перевірте синтаксис файлу та вибраний формат."),
     "title_required" to label("Введите название.", "Enter a title.", "Введіть назву."),

@@ -28,7 +28,7 @@ fun StudioPane(ui: DesktopState, model: DesktopModel) {
     Page {
         Heading(Screen.STUDIO.title.local(), l("Во что превратим идею?", "What will you turn your idea into?", "На що перетворимо ідею?"))
         Panel {
-            Section(l("Режим работы", "Mode", "Режим роботи"))
+            Section(l("Режим работы", "Mode", "Режим роботи"), modeHelp())
             FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 Mode.entries.forEach { mode ->
                     FilterChip(mode == options.mode, { model.options(options.copy(mode = mode)) }, { Text(mode.title.local()) }, enabled = enabled)
@@ -40,8 +40,11 @@ fun StudioPane(ui: DesktopState, model: DesktopModel) {
                 Text("${ui.concept.characters()} ${l("симв.", "chars", "симв.")} · ~${tokenEstimate(ui.concept)} ${l("ток.", "tokens", "ток.")}",
                     Modifier.align(Alignment.CenterVertically), style = MaterialTheme.typography.labelMedium)
                 TextButton(onClick = { model.show(Screen.LIBRARY) }) { Text(l("Из шаблона", "Use template", "Із шаблону")) }
-                if (options.mode == Mode.MASTER) TextButton(onClick = { model.show(Screen.MASTER) }) {
-                    Text(l("Конструктор без AI", "Builder without AI", "Конструктор без AI"))
+                builderScreen(options.mode)?.let { screen ->
+                    TextButton(onClick = {
+                        if (options.mode == Mode.META && ui.master.blank) model.master(ui.master.copy(kind = MasterKind.META))
+                        model.show(screen)
+                    }) { Text(l("Конструктор без AI", "Builder without AI", "Конструктор без AI")) }
                 }
                 if (ui.concept.isNotEmpty()) TextButton(onClick = model::clearStudio, enabled = enabled) {
                     Text(l("Очистить черновик", "Clear draft", "Очистити чернетку"))
@@ -65,6 +68,7 @@ fun StudioPane(ui: DesktopState, model: DesktopModel) {
             }
             if (options.target == "Custom") Field(options.targetContext, { model.options(options.copy(targetContext = it)) },
                 l("Название и возможности цели", "Target name and capabilities", "Назва й можливості цілі"), lines = 2, limit = 3000, enabled = enabled)
+            PromptShape(options, enabled, model::options)
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 val languages = mapOf(Language.RU to "Русский", Language.EN to "English", Language.UK to "Українська")
                 Choice(l("Язык результата", "Output language", "Мова результату"), languages.getValue(options.outputLanguage),
@@ -182,11 +186,13 @@ fun EditorPane(ui: DesktopState, model: DesktopModel, window: Frame?) {
         }
     }
     if (checking && edit != null) {
-        val hints = remember(edit.body) { checkPrompt(edit.body) }
+        val score = remember(edit.body) { scorePrompt(edit.body) }
+        val hints = score.hints
         val tidy = remember(edit.body, edit.format) { tidyPrompt(edit.body, edit.format) }
         AlertDialog(onDismissRequest = { checking = false }, title = { Text(l("Локальная проверка", "Local check", "Локальна перевірка")) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    ScoreSummary(score)
                     if (hints.isEmpty()) Text(l("Явных пробелов не найдено.", "No obvious gaps found.", "Явних прогалин не знайдено."))
                     hints.forEach { Text("• " + it.title.local()) }
                     if (tidy != edit.body) Text(l("Можно убрать повторы и пустые строки", "Repeats and blank lines can be removed",
@@ -277,7 +283,8 @@ fun LibraryPane(ui: DesktopState, model: DesktopModel) {
     val language = LocalLanguage.current
     var query by remember { mutableStateOf("") }
     var editing by remember { mutableStateOf<Template?>(null) }
-    val builtIn = categories.map { Template("seed-${it.key}", it.title[language], it.starter[language], it.key) }
+    val builtIn = builtInTemplates.map { it.template(language) } +
+        categories.map { Template("seed-${it.key}", it.title[language], it.starter[language], it.key) }
     val shown = (ui.archive.templates.filterNot { it.id.startsWith("seed-") } + builtIn).filter {
         query.isBlank() || it.title.contains(query, true) || it.body.contains(query, true)
     }

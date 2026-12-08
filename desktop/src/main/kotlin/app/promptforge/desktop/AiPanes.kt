@@ -21,22 +21,30 @@ fun MasterPane(ui: DesktopState, model: DesktopModel) {
     var clear by remember { mutableStateOf(false) }
     Page {
         Heading(Screen.MASTER.title.local(), l(
-            "Многоразовая инструкция для повторяющихся задач. Собирается на компьютере без AI и без расходов.",
-            "A reusable instruction for recurring tasks. Built on this computer, no AI and no cost.",
-            "Багаторазова інструкція для повторюваних завдань. Збирається на комп’ютері без AI і без витрат."))
+            "Мастер-промпт — многоразовая инструкция для повторяющихся задач. Мета-промпт — инструкция, по которой нейросеть сама пишет промпты. Собирается на компьютере без AI и без расходов.",
+            "A master prompt is a reusable instruction for recurring tasks. A meta prompt makes an AI model write prompts itself. Built on this computer, no AI and no cost.",
+            "Майстер-промпт — багаторазова інструкція для повторюваних завдань. Мета-промпт — інструкція, за якою нейромережа сама пише промпти. Збирається на комп’ютері без AI і без витрат."))
         Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
             Column(Modifier.weight(1f)) {
                 Panel {
-                    Section(l("Поля мастер-промпта", "Master prompt fields", "Поля майстер-промпту"))
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        OutlinedButton(onClick = { model.master(masterExample(language)) }, enabled = spec.blank) {
+                        MasterKind.entries.forEach { kind ->
+                            FilterChip(kind == spec.kind, { model.master(spec.copy(kind = kind)) }, { Text(kind.title.local()) })
+                        }
+                    }
+                    Section(l("Поля", "Fields", "Поля"), if (spec.kind == MasterKind.META) l(
+                        "Базовые принципы мета-промпта (не выполнять задачу, не выдумывать факты, [PLACEHOLDER: …]) добавляются сами.",
+                        "The meta prompt's core principles (never perform the task, never invent facts, [PLACEHOLDER: …]) are added automatically.",
+                        "Базові принципи мета-промпту (не виконувати завдання, не вигадувати факти, [PLACEHOLDER: …]) додаються самі.") else null)
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        OutlinedButton(onClick = { model.master(masterExample(language, spec.kind)) }, enabled = spec.blank) {
                             Text(l("Заполнить примером", "Fill with an example", "Заповнити прикладом"))
                         }
                         if (!spec.blank) TextButton(onClick = { clear = true }) { Text(l("Очистить поля", "Clear fields", "Очистити поля")) }
                     }
                     val values = spec.toList()
-                    masterFields.forEachIndexed { index, (title, hint) ->
-                        val multiline = index in setOf(2, 3, 4, 7)
+                    spec.kind.fields().forEachIndexed { index, (title, hint) ->
+                        val multiline = index in setOf(2, 3, 4, 7, 9)
                         Field(values[index], { model.master(spec.edited(index, it)) }, title.local(),
                             lines = if (multiline) 3 else 1, maxLines = if (multiline) 8 else 3, limit = 4000)
                         Text(hint.local(), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -52,7 +60,8 @@ fun MasterPane(ui: DesktopState, model: DesktopModel) {
                             color = MaterialTheme.colorScheme.error)
                         text == null -> Text(l("Заполните хотя бы одно поле.", "Fill at least one field.", "Заповніть хоча б одне поле."))
                         else -> {
-                            Text("${text.characters()} ${l("симв.", "chars", "симв.")} · ~${tokenEstimate(text)} ${l("ток.", "tokens", "ток.")}",
+                            Text("${text.characters()} ${l("симв.", "chars", "симв.")} · ~${tokenEstimate(text)} ${l("ток.", "tokens", "ток.")} · " +
+                                l("оценка без AI", "local score", "оцінка без AI") + " ${scorePrompt(text).total}/100",
                                 style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             SelectionContainer { Text(text, style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace) }
                         }
@@ -76,8 +85,24 @@ fun MasterPane(ui: DesktopState, model: DesktopModel) {
         }
     }
     if (clear) Confirm(l("Очистить поля?", "Clear fields?", "Очистити поля?"),
-        l("Все поля мастер-промпта будут очищены.", "All master prompt fields will be cleared.", "Усі поля майстер-промпту буде очищено."),
-        l("Очистить", "Clear", "Очистити"), { clear = false }) { model.master(MasterSpec()); clear = false }
+        l("Все поля конструктора будут очищены.", "All builder fields will be cleared.", "Усі поля конструктора буде очищено."),
+        l("Очистить", "Clear", "Очистити"), { clear = false }) { model.master(MasterSpec(kind = spec.kind)); clear = false }
+}
+
+@Composable
+fun AppPane(ui: DesktopState, model: DesktopModel) {
+    Page {
+        Heading(Screen.APP.title.local(), l(
+            "Промпт, по которому AI-агент создаст программу с нуля и доведёт её до нормальной версии: план, каркас, данные, функции, интерфейс, тесты и выпуск.",
+            "A prompt that lets an AI agent build an app from scratch to a solid release: plan, skeleton, data, features, interface, tests and release.",
+            "Промпт, за яким AI-агент створить програму з нуля й доведе її до нормальної версії: план, каркас, дані, функції, інтерфейс, тести й випуск."))
+        Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(14.dp)) { AppForm(ui.app, model::app) }
+            Column(Modifier.weight(1f)) {
+                AppResult(ui.app, ui.busy, model::openApp, model::refineApp, model::saveAppPhases) { copyText(it); model.status("copied") }
+            }
+        }
+    }
 }
 
 @OptIn(ExperimentalLayoutApi::class)
