@@ -118,6 +118,37 @@ class GenerationTest {
         assertEquals("variants_invalid", runCatching { engine.run(variants, api, false) }.exceptionOrNull()?.message)
     }
 
+    @Test fun promptEngineRulesApplyOnlyToSinglePromptModes() = runTest {
+        for (mode in Mode.entries) {
+            val output = if (mode == Mode.VARIANTS) (1..6).joinToString("\n---\n") { "Вариант $it" } else "Рабочий результат"
+            val api = MockProvider { output }
+            engine.run(engine.plan(input.copy(options = input.options.copy(mode = mode, tokenEfficient = false)), listOf(free)), api, false)
+            val system = api.requests.single().system
+            assertEquals(mode.name, mode.singlePrompt, system.contains(PROMPT_ENGINE_RULE))
+            if (mode.singlePrompt) {
+                assertTrue(system.contains("Return only the finished prompt"))
+                assertFalse(system.contains("Add only relevant sections: title, role"))
+            }
+        }
+        val fragment = MockProvider { "Фрагмент" }
+        engine.run(engine.plan(input.copy(fragment = true), listOf(free)), fragment, false)
+        assertFalse(fragment.requests.single().system.contains(PROMPT_ENGINE_RULE))
+    }
+
+    @Test fun promptEngineDraftsAndReviewsAcrossStagesAndKeepsMarkers() = runTest {
+        val result = "## Цель\nУскорь эндпоинт списка пользователей.\n## Контекст\n- Маршрут и файл: [PLACEHOLDER: маршрут и путь к файлу]"
+        val api = MockProvider { result }
+        val plan = engine.plan(input.copy(original = "ускорь список юзеров, схему бд не трогай",
+            options = input.options.copy(depth = Depth.MAXIMUM)), listOf(free))
+        assertEquals(result, engine.run(plan, api, false).body)
+        val byStage = plan.stages.map { it.stage }.zip(api.requests.map { it.system }).toMap()
+        assertFalse(byStage.getValue(Stage.ANALYZE).contains(PROMPT_ENGINE_RULE))
+        assertTrue(byStage.getValue(Stage.DRAFT).contains(PROMPT_ENGINE_RULE))
+        assertTrue(byStage.getValue(Stage.REVIEW).contains(PROMPT_ENGINE_REVIEW))
+        assertTrue(byStage.getValue(Stage.FINAL).contains(PROMPT_ENGINE_RULE))
+        assertEquals(listOf("[PLACEHOLDER: маршрут и путь к файлу]"), openMarkers(result))
+    }
+
     @Test fun efficientInstructionsPreserveRequirementsAndAreOptionalOutsideOptimization() = runTest {
         val request = input.copy(original = "Use CSV and return JSON with at most 12 rows. Exclude private records.")
         val output = "Return JSON from CSV, ≤12 rows. Exclude private records."

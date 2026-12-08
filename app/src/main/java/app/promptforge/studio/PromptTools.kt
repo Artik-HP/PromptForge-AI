@@ -29,6 +29,9 @@ enum class Hint(val title: Label) {
         "No success checks are stated.", "Не задано критерії перевірки результату.")),
     PLACEHOLDERS(label("Остались незаполненные переменные {{…}}.",
         "Unfilled {{…}} variables remain.", "Залишилися незаповнені змінні {{…}}.")),
+    MARKERS(label("Остались пометки [PLACEHOLDER: …] или [CHOOSE: …]: впишите данные или выберите вариант.",
+        "[PLACEHOLDER: …] or [CHOOSE: …] markers remain: fill in the data or pick an option.",
+        "Залишилися позначки [PLACEHOLDER: …] або [CHOOSE: …]: впишіть дані або виберіть варіант.")),
     REPEATS(label("Есть повторяющиеся строки.", "Some lines are repeated.", "Є повторювані рядки.")),
     FILLER(label("Есть вежливые обороты, которые не меняют результат.",
         "Contains polite filler that does not change the result.", "Є ввічливі звороти, які не змінюють результат."))
@@ -52,10 +55,16 @@ fun checkPrompt(text: String): List<Hint> {
         if (!mentions(formatStems)) add(Hint.NO_FORMAT)
         if (!mentions(checkStems)) add(Hint.NO_CHECKS)
         if (runCatching { templateVariables(text).isNotEmpty() }.getOrDefault(true)) add(Hint.PLACEHOLDERS)
+        if (openMarkers(text).isNotEmpty()) add(Hint.MARKERS)
         if (scanLines(text).any { it.repeated }) add(Hint.REPEATS)
         if (fillers.any { " $it " in spaced }) add(Hint.FILLER)
     }
 }
+
+private val marker = Regex("""\[(PLACEHOLDER|CHOOSE):[^\]\r\n]*]""")
+
+/** Unresolved [PLACEHOLDER: …] and [CHOOSE: …] markers left by generation, in order of appearance. */
+fun openMarkers(text: String): List<String> = marker.findAll(text).map { it.value }.distinct().toList()
 
 private class Line(val text: String, val verbatim: Boolean, val repeated: Boolean)
 

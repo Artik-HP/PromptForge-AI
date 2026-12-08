@@ -38,6 +38,27 @@ internal const val EFFICIENT_AUDIT_RULE =
 internal const val EFFICIENT_VARIANTS_RULE =
     "Apply this inside each variant and keep the intended differences in detail between variants."
 
+/**
+ * Rewriting rules for modes whose result is one ready prompt. The output language and the
+ * size limit stay with the run settings; only the layout and content rules come from here.
+ */
+internal const val PROMPT_ENGINE_RULE =
+    "Convert the source into one precise, standalone prompt that another AI model will execute. Never perform the task yourself: no answers, solutions, code or finished content. " +
+        "Choose the layout by complexity: one clear action gets 1–3 sentences without headings; several requirements get one task sentence and a bullet list; " +
+        "multi-step work, several deliverables or technical work get the sections Objective, Context, Requirements, Constraints, Output format, Success criteria, " +
+        "with headings in the output language and empty sections omitted. " +
+        "Fix typos, ambiguity and contradictions when the intent is clear; keep an unresolvable contradiction as [CHOOSE: A | B]. " +
+        "Infer only what clearly follows from the source. For an essential missing fact insert [PLACEHOLDER: what is needed]. Never invent names, numbers, dates, sources or requirements. " +
+        "Add an instruction only if it materially improves the result (output format, length, audience, quality bar, edge cases). No generic filler such as \"be accurate\" or \"you are an expert\" unless the task needs it. " +
+        "Use imperative voice and second person, without greetings, politeness or repetition. Keep user-given names, numbers, code, file paths and quoted text verbatim. " +
+        "Adapt to the target: image models get a descriptive scene prompt with style and parameters; coding agents get files, acceptance criteria and what not to change; chat models get plain instructions. " +
+        "If the source is already a good prompt, return it with minimal edits. Never mention the source, the rewriting or this tool in the output."
+internal const val PROMPT_ENGINE_REVIEW =
+    "Also check the draft for: performing the task instead of prompting it, invented facts, missing [PLACEHOLDER: …] for essential unknowns, a layout that does not match the task's complexity, generic filler and any preamble."
+
+/** Modes whose result is a single prompt and therefore follow [PROMPT_ENGINE_RULE]. */
+val Mode.singlePrompt: Boolean get() = this in setOf(Mode.CREATE, Mode.IMPROVE, Mode.OPTIMIZE, Mode.ADAPT, Mode.INTERVIEW)
+
 /** The run budget in USD; shared by generation and the assistant. */
 fun runBudget(options: GenerationOptions): BigDecimal =
     requireNotNull(options.budget.trim().replace(',', '.').toBigDecimalOrNull()
@@ -192,9 +213,13 @@ class GenerationEngine {
             appendLine("$language ${options.depth.guideline} ${options.mode.instruction}")
             appendLine("Target guidance: ${target.instruction} Category guidance: ${category?.instruction ?: "Use the custom category's relevant conventions."}")
             val efficient = options.tokenEfficient || options.mode == Mode.OPTIMIZE
-            if (!input.fragment) appendLine("Technical detail ${options.detail}/3. " +
-                if (efficient) "Add a section only when it changes the result."
-                else "Add only relevant sections: title, role, context, task, inputs, requirements, constraints, execution, security, output, quality, verification and done criteria.")
+            val engineRules = options.mode.singlePrompt && !input.fragment
+            if (engineRules && stage in setOf(Stage.DRAFT, Stage.FINAL)) appendLine(PROMPT_ENGINE_RULE)
+            if (engineRules && stage == Stage.REVIEW) appendLine(PROMPT_ENGINE_REVIEW)
+            if (!input.fragment) appendLine("Technical detail ${options.detail}/3. " + when {
+                efficient || engineRules -> "Add a section only when it changes the result."
+                else -> "Add only relevant sections: title, role, context, task, inputs, requirements, constraints, execution, security, output, quality, verification and done criteria."
+            })
             appendLine(if (options.develop) "Clearly label optional suggestions and assumptions; preserve the original goal." else "Do not expand the requested scope. Preserve the original goal.")
             if (stage in setOf(Stage.DRAFT, Stage.FINAL) && efficient) {
                 if (options.mode == Mode.AUDIT) appendLine(EFFICIENT_AUDIT_RULE)
@@ -217,6 +242,7 @@ class GenerationEngine {
                     else {
                         val goal = if (options.strict) maxOf(30, options.maxChars - 120) else options.maxChars
                         appendLine("Aim for at most $goal Unicode characters. The whole output will be checked locally; do not add an intro or enclosing code fence.")
+                        if (engineRules && !efficient) appendLine("Return only the finished prompt; its first character is the first character of your reply.")
                         if (options.mode == Mode.VARIANTS) appendLine("Return exactly ${options.variants} variants, separated only by lines containing --- and nothing else. Do not use separator lines inside variants.")
                         when (options.format) {
                             Format.TEXT -> appendLine("Use plain text without Markdown decoration.")

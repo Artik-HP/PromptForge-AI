@@ -22,6 +22,13 @@ class PromptToolsTest {
         assertTrue(checkPrompt("  ").isEmpty())
     }
 
+    @Test fun unresolvedEngineMarkersAreReported() {
+        val text = "Напиши письмо арендодателю. Верни текст до 150 слов и проверь тон. Дата выезда: [PLACEHOLDER: дата]. Тон: [CHOOSE: строгий | мягкий]."
+        assertEquals(listOf(Hint.MARKERS), checkPrompt(text))
+        assertEquals(listOf("[PLACEHOLDER: дата]", "[CHOOSE: строгий | мягкий]"), openMarkers(text))
+        assertTrue(openMarkers("Ссылка [PLACEHOLDER без двоеточия] и [placeholder: строчные]").isEmpty())
+    }
+
     @Test fun tidyRemovesRepeatsAndSurplusBlankLines() {
         assertEquals("$sentence\n\nLimit: 12 rows.", tidyPrompt("\n$sentence   \n\n\n\n$sentence\nLimit: 12 rows.\n\n", Format.TEXT))
     }
