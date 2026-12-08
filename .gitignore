@@ -1,0 +1,25 @@
+.gradle/
+.kotlin/
+.idea/
+.vscode/
+**/build/
+dist/
+captures/
+local.properties
+*.iml
+
+# Signing material and provider secrets never go to Git.
+*.jks
+*.keystore
+*.p12
+*.pfx
+*.pem
+.env*
+provider_credentials/
+
+# Built packages and real user archives.
+*.apk
+*.aab
+*.msi
+PromptForge-backup*.json
+*.corrupt-*

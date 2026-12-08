@@ -1,0 +1,351 @@
+param(
+    [string]$Serial = 'emulator-5554',
+    [string]$PreviousPromptTitle,
+    [switch]$CompactOnly
+)
+
+$ErrorActionPreference = 'Stop'
+$PSNativeCommandUseErrorActionPreference = $true
+if ($Serial -notmatch '^emulator-\d+$') { throw 'Use a dedicated Android emulator.' }
+$adb = if ($env:ANDROID_HOME) { Join-Path $env:ANDROID_HOME 'platform-tools/adb.exe' } else { 'adb' }
+$app = 'app.promptforge.studio'
+$dump = '/sdcard/promptforge-smoke.xml'
+$fixture = 'ForgeSmoke' + [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
+$body = 'OfflineSavedPrompt'
+$draft = $fixture + 'Draft'
+$editorDraft = $body + 'Extra'
+
+function Read-Screen {
+    & $adb -s $Serial shell uiautomator dump $dump | Out-Null
+    [xml]((& $adb -s $Serial shell cat $dump) -join '')
+}
+
+function Find-Node([xml]$Screen, [string]$Text) {
+    $Screen.SelectNodes('//node') | Where-Object { $_.text -ceq $Text -or $_.'content-desc' -ceq $Text } | Select-Object -First 1
+}
+
+function Get-Node([string]$Text, [int]$Scroll = 0) {
+    for ($attempt = 0; $attempt -le $Scroll; $attempt++) {
+        $screen = Read-Screen
+        $node = Find-Node $screen $Text
+        if ($node) { return $node }
+        if ($attempt -eq $Scroll) { break }
+        $root = $screen.SelectSingleNode('/hierarchy/node')
+        $bounds = [regex]::Matches($root.bounds, '\d+')
+        $width = [int]$bounds[2].Value
+        $height = [int]$bounds[3].Value
+        & $adb -s $Serial shell input swipe ([int]($width * .965)) ([int]($height * .70)) ([int]($width * .965)) ([int]($height * .29)) 320
+    }
+    $visible = @($screen.SelectNodes('//node') | ForEach-Object { $_.text } | Where-Object { $_ }) -join ' / '
+    throw "Cannot find [$Text]. Visible: $visible"
+}
+
+function Tap-Node($node) {
+    $bounds = [regex]::Matches($node.bounds, '\d+')
+    $x = ([int]$bounds[0].Value + [int]$bounds[2].Value) / 2
+    $y = ([int]$bounds[1].Value + [int]$bounds[3].Value) / 2
+    & $adb -s $Serial shell input tap ([int]$x) ([int]$y)
+}
+
+function Tap-Text([string]$Text, [int]$Scroll = 0) {
+    Tap-Node (Get-Node $Text $Scroll)
+}
+
+function Start-Studio {
+    & $adb -s $Serial shell am force-stop $app
+    & $adb -s $Serial shell am start -W -n "$app/.MainActivity" | Out-Null
+    Get-Node 'PromptForge AI' | Out-Null
+}
+
+function Test-CompactTemplate {
+    Tap-Text 'Шаблоны'
+    $action = $null
+    for ($attempt = 0; $attempt -lt 4 -and !$action; $attempt++) {
+        $compact = Get-Node 'Короткий и точный промпт' 9
+        $titleBounds = [regex]::Matches($compact.bounds, '\d+')
+        $titleBottom = [int]$titleBounds[3].Value
+        $screen = $compact.OwnerDocument
+        $action = $screen.SelectNodes('//node[@text="В студию"]') | Where-Object {
+            [int]([regex]::Matches($_.bounds, '\d+')[1].Value) -ge $titleBottom
+        } | Sort-Object { [int]([regex]::Matches($_.bounds, '\d+')[1].Value) } | Select-Object -First 1
+        if (!$action) {
+            $rootBounds = [regex]::Matches($screen.SelectSingleNode('/hierarchy/node').bounds, '\d+')
+            $width = [int]$rootBounds[2].Value
+            $height = [int]$rootBounds[3].Value
+            & $adb -s $Serial shell input swipe ([int]($width * .965)) ([int]($height * .72)) ([int]($width * .965)) ([int]($height * .54)) 380
+        }
+    }
+    if (!$action) { throw 'Cannot find the compact template action.' }
+    Tap-Node $action
+    Get-Node 'Переменные шаблона' | Out-Null
+    Tap-Text 'задача'
+    & $adb -s $Serial shell input text 'CompactFixture'
+    & $adb -s $Serial shell input keyevent 4
+    Tap-Text 'Подставить в студию'
+    $filled = (Read-Screen).SelectSingleNode('//node[contains(@text, "CompactFixture")]')
+    if (!$filled) {
+        Get-Node 'Идея или исходный промпт' 3 | Out-Null
+        $filled = (Read-Screen).SelectSingleNode('//node[contains(@text, "CompactFixture")]')
+    }
+    if (!$filled -or $filled.text.Contains('{{задача}}')) { throw 'Compact template variable did not expand in the studio.' }
+    Tap-Text 'Очистить черновик' 4
+    Tap-Text 'Очистить'
+}
+
+function Set-Rotation([int]$Value) {
+    & $adb -s $Serial shell settings put system accelerometer_rotation 0
+    & $adb -s $Serial shell settings put system user_rotation $Value
+    Start-Sleep -Seconds 2
+}
+
+function Test-DialogKeepsInput {
+    Tap-Text 'Ещё'
+    Tap-Text 'Проекты'
+    Tap-Text 'Новый проект'
+    Tap-Text 'Название'
+    & $adb -s $Serial shell input text 'RotationFixture'
+    & $adb -s $Serial shell input keyevent 4
+    Set-Rotation 1
+    Get-Node 'RotationFixture' | Out-Null
+    Set-Rotation 0
+    & $adb -s $Serial shell input tap 20 200
+    Get-Node 'RotationFixture' | Out-Null
+    Tap-Text 'Отмена'
+}
+
+function Send-Text([string]$Action, [string]$Extra, [string]$Value) {
+    & $adb -s $Serial shell am start -W -a "android.intent.action.$Action" -t text/plain --es "android.intent.extra.$Extra" $Value -n "$app/.MainActivity" | Out-Null
+}
+
+function Test-IncomingText {
+    $resolved = (& $adb -s $Serial shell cmd package query-activities --brief -a android.intent.action.SEND -t text/plain) -join ' '
+    if (!$resolved.Contains($app)) { throw 'The app is not offered as a share target.' }
+    Tap-Text 'Студия'
+    Send-Text 'SEND' 'TEXT' 'SharedFixture'
+    Get-Node 'SharedFixture' 3 | Out-Null
+    Send-Text 'PROCESS_TEXT' 'PROCESS_TEXT' 'SelectedFixture'
+    Get-Node 'Заменить черновик?' | Out-Null
+    Tap-Text 'Отмена'
+    Get-Node 'SharedFixture' | Out-Null
+    & $adb -s $Serial shell am force-stop $app
+    Send-Text 'SEND' 'TEXT' 'ColdFixture'
+    Get-Node 'Заменить черновик?' | Out-Null
+    Tap-Text 'Заменить'
+    Get-Node 'ColdFixture' 3 | Out-Null
+    Tap-Text 'Очистить черновик' 4
+    Tap-Text 'Очистить'
+}
+
+function Test-EditorTools {
+    $name = $fixture + 'Tools'
+    $line = 'Return%severy%sorder%sas%sa%srow%swith%sits%stotal'
+    Tap-Text 'Редактор'
+    Tap-Text 'Новый промпт'
+    Tap-Text 'Название'
+    & $adb -s $Serial shell input text $name
+    & $adb -s $Serial shell input keyevent 4
+    Tap-Text 'Текст промпта'
+    & $adb -s $Serial shell input text $line
+    & $adb -s $Serial shell input keyevent 66
+    & $adb -s $Serial shell input text $line
+    & $adb -s $Serial shell input keyevent 66
+    & $adb -s $Serial shell input text '{{who}}'
+    & $adb -s $Serial shell input keyevent 4
+    Tap-Text 'Проверить без AI' 4
+    Get-Node 'Локальная проверка' | Out-Null
+    Get-Node '• Есть повторяющиеся строки.' | Out-Null
+    Tap-Text 'Убрать лишнее'
+    Tap-Text 'Заполнить и копировать' 4
+    Tap-Text 'who'
+    & $adb -s $Serial shell input text 'FilledValue'
+    & $adb -s $Serial shell input keyevent 4
+    Tap-Text 'Копировать результат'
+    Tap-Text 'Поделиться' 4
+    Start-Sleep -Seconds 2
+    $focus = (& $adb -s $Serial shell dumpsys window | Select-String 'mCurrentFocus') -join ' '
+    if ($focus -notmatch 'Chooser|intentresolver|Resolver') { throw "Share sheet did not open: $focus" }
+    & $adb -s $Serial shell input keyevent 4
+    Tap-Text 'Сохранить' 4
+    Tap-Text 'История'
+    Tap-Text 'Поиск по названию и тексту'
+    & $adb -s $Serial shell input keyevent 279
+    & $adb -s $Serial shell input keyevent 4
+    $pasted = (Read-Screen).SelectSingleNode('//node[contains(@text, "FilledValue")]')
+    if (!$pasted) { throw 'The filled prompt was not copied to the clipboard.' }
+    if ([regex]::Matches($pasted.text, 'Return every order').Count -ne 1) { throw 'Tidy up did not remove the repeated line.' }
+    Tap-Text 'Студия'
+    Tap-Text 'История'
+    Tap-Text 'Дублировать' 4
+    Get-Node ($name + ' (копия)') 3 | Out-Null
+}
+
+function Open-More([string]$Item) {
+    # The editor has no text that repeats a menu item, so the sheet entry is the only match.
+    Tap-Text 'Редактор'
+    Tap-Text 'Ещё'
+    Tap-Text $Item
+}
+
+function Test-MasterAndAssistant {
+    $role = 'Аналитик продаж интернет-магазина'
+    Open-More 'Мастер-промпт'
+    if (Find-Node (Read-Screen) 'Очистить поля') {
+        Tap-Text 'Очистить поля'
+        Tap-Text 'Очистить'
+    }
+    Tap-Text 'Заполнить примером'
+    Get-Node $role | Out-Null
+    Start-Studio
+    Open-More 'Мастер-промпт'
+    Get-Node $role | Out-Null
+    $preview = $null
+    for ($attempt = 0; $attempt -lt 12 -and !$preview; $attempt++) {
+        $screen = Read-Screen
+        $preview = $screen.SelectSingleNode('//node[contains(@text, "{{период}}")]')
+        if (!$preview) {
+            $bounds = [regex]::Matches($screen.SelectSingleNode('/hierarchy/node').bounds, '\d+')
+            $width = [int]$bounds[2].Value
+            $height = [int]$bounds[3].Value
+            & $adb -s $Serial shell input swipe ([int]($width * .965)) ([int]($height * .70)) ([int]($width * .965)) ([int]($height * .29)) 320
+        }
+    }
+    if (!$preview) { throw 'The master prompt preview has no variables.' }
+    Tap-Text 'Открыть в редакторе' 4
+    Get-Node ('Мастер-промпт: ' + $role) 3 | Out-Null
+    Get-Node 'Заполнить и копировать' 4 | Out-Null
+    Tap-Text 'Сохранить' 4
+    Open-More 'Мастер-промпт'
+    Tap-Text 'Очистить поля'
+    Tap-Text 'Очистить'
+    Get-Node 'Заполнить примером' | Out-Null
+
+    Open-More 'AI-помощник'
+    Get-Node 'Ключ OpenRouter не сохранён.' 2 | Out-Null
+    Tap-Text 'Найди противоречия и пробелы.' 3
+    Tap-Text 'Спросить' 4
+    Get-Node 'Сохраните ключ OpenRouter в настройках.' | Out-Null
+}
+
+$wifi = (& $adb -s $Serial shell settings get global wifi_on).Trim()
+$mobile = (& $adb -s $Serial shell settings get global mobile_data).Trim()
+try {
+    & $adb -s $Serial shell svc wifi disable
+    & $adb -s $Serial shell svc data disable
+    Start-Studio
+    if ($CompactOnly) {
+        if (Find-Node (Read-Screen) $body) {
+            Tap-Text 'Очистить черновик' 4
+            Tap-Text 'Очистить'
+        }
+        Test-CompactTemplate
+        Write-Output 'Compact template variable substitution and clearing passed.'
+        return
+    }
+    $priorFixtureDraft = (Read-Screen).SelectNodes('//node') | Where-Object { $_.text -match '^ForgeSmoke\d+Draft$' } | Select-Object -First 1
+    if ($priorFixtureDraft) {
+        Tap-Text 'Очистить черновик' 4
+        Tap-Text 'Очистить'
+        Start-Studio
+    }
+    if ($PreviousPromptTitle) {
+        Tap-Text 'История'
+        Get-Node $PreviousPromptTitle 3 | Out-Null
+        Tap-Text 'Студия'
+        Write-Output "Prompt from the prior APK survived upgrade ($PreviousPromptTitle)."
+    }
+
+    Tap-Text 'Аудит' 2
+    Tap-Text 'Идея или исходный промпт' 2
+    & $adb -s $Serial shell input text $draft
+    & $adb -s $Serial shell input keyevent 4
+    Get-Node $draft 2 | Out-Null
+    & $adb -s $Serial shell input keyevent 3
+    Start-Studio
+    Get-Node 'Провести аудит' | Out-Null
+    Get-Node $draft 2 | Out-Null
+
+    Tap-Text 'Редактор'
+    Tap-Text 'Новый промпт'
+    Tap-Text 'Название'
+    & $adb -s $Serial shell input text $fixture
+    & $adb -s $Serial shell input keyevent 4
+    Tap-Text 'Текст промпта'
+    & $adb -s $Serial shell input text $body
+    & $adb -s $Serial shell input keyevent 4
+    Tap-Text 'Сохранить' 4
+    Start-Sleep -Seconds 1
+    if (Find-Node (Read-Screen) 'Черновик редактора') { throw 'The saved prompt is still marked as a draft.' }
+    Tap-Text 'Сохранить как шаблон' 3
+    Get-Node 'Шаблон из редактора' | Out-Null
+    Tap-Text 'Сохранить'
+    Tap-Text 'История'
+    Get-Node $fixture 3 | Out-Null
+    Get-Node $body 2 | Out-Null
+
+    Start-Studio
+    Tap-Text 'История'
+    Get-Node $fixture 3 | Out-Null
+    Tap-Text $fixture
+    Tap-Text $body 3
+    & $adb -s $Serial shell input keyevent 123
+    & $adb -s $Serial shell input text 'Extra'
+    & $adb -s $Serial shell input keyevent 4
+    Get-Node $editorDraft 2 | Out-Null
+    Start-Studio
+    Tap-Text 'Редактор'
+    Get-Node 'Черновик редактора' 2 | Out-Null
+    Get-Node $editorDraft 2 | Out-Null
+    Tap-Text 'Новый промпт'
+    Get-Node 'Заменить черновик редактора?' | Out-Null
+    Tap-Text 'Отмена'
+    Get-Node $editorDraft | Out-Null
+    Tap-Text 'Сравнить' 5
+    Get-Node 'Сохранённый текст' 2 | Out-Null
+    if (!(Read-Screen).SelectSingleNode('//node[starts-with(@text, "Оценка токенов")]')) {
+        throw 'Comparison did not display the token estimate.'
+    }
+    Tap-Text 'Редактор'
+    Tap-Text $editorDraft 3
+    & $adb -s $Serial shell input keyevent 123
+    & $adb -s $Serial shell input text 'Later'
+    & $adb -s $Serial shell input keyevent 4
+    Tap-Text 'Ещё'
+    Tap-Text 'Сравнение'
+    Tap-Text 'После'
+    Get-Node ($editorDraft + 'Later') 3 | Out-Null
+    Tap-Text 'Редактор'
+    Tap-Text 'Сбросить правки' 2
+    Tap-Text 'Сбросить'
+    Tap-Text 'Доработать в студии' 5
+    Get-Node 'Заменить черновик?' | Out-Null
+    Tap-Text 'Отмена'
+    Tap-Text 'Студия'
+    Get-Node $draft 2 | Out-Null
+    Tap-Text 'Шаблоны'
+    Tap-Text 'Поиск шаблонов'
+    & $adb -s $Serial shell input text $fixture
+    & $adb -s $Serial shell input keyevent 4
+    Get-Node $fixture 2 | Out-Null
+    Tap-Text 'В студию' 4
+    Get-Node 'Заменить черновик?' | Out-Null
+    Tap-Text 'Заменить'
+    Get-Node $body 3 | Out-Null
+    Tap-Text 'Очистить черновик' 3
+    Tap-Text 'Очистить'
+    Start-Studio
+    Get-Node 'Идея или исходный промпт' 3 | Out-Null
+    if (Find-Node (Read-Screen) $body) { throw 'The cleared draft came back after restart.' }
+
+    Test-CompactTemplate
+    Test-DialogKeepsInput
+    Test-IncomingText
+    Test-EditorTools
+    Test-MasterAndAssistant
+    Tap-Text 'Настройки'
+    Get-Node 'Сохранённого ключа нет' 3 | Out-Null
+
+    Write-Output "Offline editor and studio recovery, comparison, history, templates, dialogs, replacement confirmation, shared text, editor tools, master prompt builder and assistant gate passed ($fixture)."
+} finally {
+    if ($wifi -ne '0') { & $adb -s $Serial shell svc wifi enable }
+    if ($mobile -ne '0' -and $mobile -ne 'null') { & $adb -s $Serial shell svc data enable }
+}
