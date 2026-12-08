@@ -1,15 +1,26 @@
 # Отчёт о проверке PromptForge AI
 
-## Не выпущено · правила PromptEngine · 2026-12-08
+## Версия 1.4.1 · правила PromptEngine · 2026-12-08
+
+| Файл | Размер | SHA-256 |
+| --- | --- | --- |
+| [PromptForge-AI-v1.4.1.apk](dist/PromptForge-AI-v1.4.1.apk) | 12 864 712 байт | `B66419D233E96CC27E31FE595731E3B0AB1D0F31EA7801BCB1AB7E12F9B93C5B` |
+| [PromptForge-AI-Windows-v1.4.1.msi](dist/PromptForge-AI-Windows-v1.4.1.msi) | 77 890 088 байт | `F44483FC033B37D2B3FFFE7B9AA4CF11E7D25E28F16F00446ABCF5554C8AB81E` |
+| [PromptForge-AI-Windows-v1.4.1.zip](dist/PromptForge-AI-Windows-v1.4.1.zip) | 76 798 928 байт | `17ADD69D4262A0785440D5FEACD90BB7AA3B75C6674032AC9E5694D8B2192D0A` |
+| `app/build/outputs/apk/release/app-release-unsigned.apk` | 1 906 805 байт | `783B1F72120DE7F7B784C19EB41D2CCF26582A31571B814C4271F52AD6678166`, без подписи, не запускался |
+
+APK: versionCode 7, versionName 1.4.1, отладочная подпись `CN=Android Debug`, `apksigner verify` пройден. MSI сохраняет прежний `upgradeUuid`, поэтому ставится поверх 1.4.0 как обновление.
 
 | Проверка | Результат |
 | --- | --- |
-| `.\gradlew.bat testDebugUnitTest :desktop:test` | 71 и 57 тестов без падений (по 3 новых) |
-| `.\gradlew.bat lintDebug assembleDebug assembleRelease :desktop:createDistributable` | Успешно; lint 0 ошибок, 15 предупреждений |
+| `.\gradlew.bat clean testDebugUnitTest lintDebug exportDebugApk assembleRelease :desktop:test :desktop:exportWindowsZip :desktop:exportWindowsMsi` | 71 и 57 тестов без падений (по 3 новых); lint 0 ошибок, 15 предупреждений |
+| `.\gradlew.bat connectedDebugAndroidTest` на `PromptForge_API35` | 10 из 10 |
+| Smoke 1.4.0 → `adb install -r` 1.4.1 → `.\scripts\smoke-emulator.ps1 -PreviousPromptTitle ForgeSmoke1796714974` | Запись из 1.4.0 сохранилась, smoke пройден без сети, журнал падений пуст |
+| Запуск `PromptForge AI.exe` из ZIP 1.4.1 с временной папкой `APPDATA` | Окно открылось |
 
 **Синтетические ответы:** правило попадает в системную инструкцию только пяти режимов с одним промптом и не попадает в остальные режимы и улучшение фрагмента; на максимальной глубине оно есть в этапах «Черновик» и «Результат», а «Проверка» получает список нарушений; результат с `[PLACEHOLDER: …]` сохраняется без изменений; локальная проверка находит `[PLACEHOLDER: …]` и `[CHOOSE: …]` и не реагирует на похожий текст без двоеточия или в нижнем регистре.
 
-**Не проверено:** качество промптов на живых моделях (расход 0 USD), эмулятор. Файлы в `dist` и релиз v1.4.0 не пересобирались и этого изменения не содержат.
+**Не проверено:** качество промптов на живых моделях (расход 0 USD), установка MSI поверх 1.4.0 на этом компьютере.
 
 ## Windows 1.4.0 · 2026-12-08
 

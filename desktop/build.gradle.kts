@@ -7,7 +7,7 @@ plugins {
     id("org.jetbrains.compose")
 }
 
-val appVersion = "1.4.0"
+val appVersion = "1.4.1"
 
 // Platform-independent logic and Compose helpers are compiled from the Android module, not copied.
 val shared = listOf(
