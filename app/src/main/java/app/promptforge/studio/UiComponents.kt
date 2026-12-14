@@ -172,6 +172,14 @@ fun Glyph(name: String, color: Color, modifier: Modifier) {
             }
             "PROJECTS" -> { box(3, 7, 18, 13); stroke(4, 4, 11, 4); stroke(11, 4, 14, 7) }
             "COMPARE" -> { box(3, 5, 7, 14); box(14, 5, 7, 14) }
+            "HOME" -> { stroke(3, 11, 12, 3); stroke(12, 3, 21, 11); box(6, 10, 12, 11); stroke(10, 21, 10, 15); stroke(10, 15, 14, 15); stroke(14, 15, 14, 21) }
+            "TOOLS" -> { box(3, 3, 7, 7); box(14, 3, 7, 7); box(3, 14, 7, 7); box(14, 14, 7, 7) }
+            "REPO" -> {
+                drawCircle(color, 2.2f * u, point(7, 5), style = Stroke(1.6f * u))
+                drawCircle(color, 2.2f * u, point(7, 19), style = Stroke(1.6f * u))
+                drawCircle(color, 2.2f * u, point(17, 9), style = Stroke(1.6f * u))
+                stroke(7, 7, 7, 17); stroke(17, 11, 17, 13); stroke(17, 13, 9, 17)
+            }
             "ANALYTICS" -> { stroke(4, 20, 22, 20); stroke(7, 16, 7, 11); stroke(12, 16, 12, 7); stroke(17, 16, 17, 4) }
             "gear", "SETTINGS" -> {
                 drawCircle(color, 7.1f * u, point(12, 12), style = Stroke(1.6f * u))

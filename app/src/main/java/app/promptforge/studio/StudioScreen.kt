@@ -39,24 +39,49 @@ fun StudioScreen(ui: UiState, model: StudioViewModel) {
                     Glyph("spark", Color(0xFFC5B0FF), Modifier.size(34.dp))
                 }
             }
+            val expert = settings.expert
+            val suggestion = remember(ui.concept) { suggestMode(ui.concept).takeIf { ui.concept.isNotBlank() } }
+            var picking by remember { mutableStateOf(false) }
+            if (picking) ModePicker(options.mode, { picking = false }, { model.autoMode(); picking = false }) { mode ->
+                model.options(options.copy(mode = mode)); picking = false
+            }
             Panel {
-                Section(l("Режим работы", "Mode", "Режим роботи"),
-                    modeHelp())
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Mode.entries.forEach { mode ->
-                        FilterChip(selected = mode == options.mode, onClick = { model.options(options.copy(mode = mode)) },
-                            enabled = !ui.busy, label = { Text(mode.title.local(), style = MaterialTheme.typography.labelMedium) })
+                if (expert) {
+                    Section(l("Режим работы", "Mode", "Режим роботи"), modeHelp())
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Mode.entries.forEach { mode ->
+                            FilterChip(selected = mode == options.mode, onClick = { model.options(options.copy(mode = mode)) },
+                                enabled = !ui.busy, label = { Text(mode.title.local(), style = MaterialTheme.typography.labelMedium) })
+                        }
                     }
+                    HorizontalDivider()
                 }
-                HorizontalDivider()
-                Field(ui.concept, model::concept, l("Идея или исходный промпт", "Idea or original prompt", "Ідея або вихідний промпт"),
+                Field(ui.concept, model::concept, l("Опишите задачу или вставьте промпт", "Describe the task or paste a prompt", "Опишіть завдання або вставте промпт"),
                     lines = 3, maxLines = 14, limit = Int.MAX_VALUE, enabled = !ui.busy)
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                    Text("${ui.concept.characters()} ${l("симв.", "chars", "симв.")} · ~${tokenEstimate(ui.concept)} ${l("ток.", "tokens", "ток.")}",
-                        style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    TextButton(onClick = { model.show(Screen.LIBRARY) }) { Text(l("Из шаблона", "Use template", "Із шаблону")) }
+                Text("${ui.concept.characters()} ${l("симв.", "chars", "симв.")} · ~${tokenEstimate(ui.concept)} ${l("ток.", "tokens", "ток.")}",
+                    style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                if (!expert) ModeHint(options, suggestion, ui.auto, { picking = true }, { model.show(Screen.REPO) })
+                ui.repoAttachment?.let { attachment ->
+                    Text(l("Материалы репозитория", "Repository material", "Матеріали репозиторію") + ": ${attachment.slug} · " +
+                        l("файлов", "files", "файлів") + " ${attachment.files.size} · ~${attachment.tokens} " + l("ток.", "tokens", "ток."),
+                        style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
                 }
+                Choice(l("Для какой нейросети", "Target AI", "Для якої нейромережі"), options.target,
+                    targets.map { it.name }, { it }, enabled = !ui.busy) { model.options(options.copy(target = it)) }
+                if (options.target == "Custom") Field(options.targetContext, { model.options(options.copy(targetContext = it)) },
+                    l("Название и возможности цели", "Target name and capabilities", "Назва й можливості цілі"), lines = 2, limit = 3000, enabled = !ui.busy)
+                if (!expert) TextButton(onClick = { advanced = !advanced }) {
+                    Text(if (advanced) l("Скрыть дополнительное", "Hide more options", "Сховати додаткове")
+                        else l("Дополнительно", "More options", "Додатково"))
+                }
+            }
+            if (expert || advanced) Panel {
+                Section(l("Параметры запуска", "Run settings", "Налаштування запуску"),
+                    l("Модель генерации обрабатывает ваш исходный текст. Глубина увеличивает число этапов и объём запросов.",
+                        "The generation model handles your input. Deeper runs use more stages and context.",
+                        "Модель генерації обробляє ваш текст. Глибина збільшує кількість етапів і обсяг запитів."))
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    TextButton(onClick = { model.show(Screen.LIBRARY) }) { Text(l("Из шаблона", "Use template", "Із шаблону")) }
                     if (ui.concept.isNotEmpty()) TextButton(onClick = model::clearStudio, enabled = !ui.busy) {
                         Text(l("Очистить черновик", "Clear draft", "Очистити чернетку"))
                     }
@@ -67,25 +92,12 @@ fun StudioScreen(ui: UiState, model: StudioViewModel) {
                         }) { Text(l("Конструктор без AI", "Builder without AI", "Конструктор без AI")) }
                     }
                 }
-            }
-            Panel {
-                Section(l("Параметры запуска", "Run settings", "Налаштування запуску"),
-                    l("Целевая нейросеть определяет стиль итогового промпта. Модель генерации обрабатывает ваш исходный текст. Глубина увеличивает число этапов и объём запросов.",
-                        "The target AI shapes the resulting prompt. The generation model handles your input. Deeper runs use more stages and context.",
-                        "Цільова нейромережа визначає стиль результату. Модель генерації обробляє ваш текст. Глибина збільшує кількість етапів і обсяг запитів."))
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    val depth = Depth.entries.associateWith { it.title[language] }
-                    Choice(l("Глубина", "Depth", "Глибина"), depth.getValue(options.depth), Depth.entries, { depth.getValue(it) },
-                        Modifier.weight(1f), !ui.busy, { "×${it.requests}" }) { model.options(options.copy(depth = it)) }
-                    val currentTarget = options.target
-                    Choice(l("Целевая нейросеть", "Target AI", "Цільова нейромережа"), currentTarget,
-                        targets.map { it.name }, { it }, Modifier.weight(1f), !ui.busy) { model.options(options.copy(target = it)) }
-                }
+                val depth = Depth.entries.associateWith { it.title[language] }
+                Choice(l("Глубина", "Depth", "Глибина"), depth.getValue(options.depth), Depth.entries, { depth.getValue(it) },
+                    enabled = !ui.busy, itemNote = { "×${it.requests}" }) { model.options(options.copy(depth = it)) }
                 val names = (categories.map { it.key } + ui.archive.categories.map { it.id }).associateWith { categoryName(ui.archive, it, language) }
                 Choice(l("Категория", "Category", "Категорія"), categoryName(ui.archive, options.category, language),
                     names.keys.toList(), { names.getValue(it) }, enabled = !ui.busy) { model.options(options.copy(category = it)) }
-                if (options.target == "Custom") Field(options.targetContext, { model.options(options.copy(targetContext = it)) },
-                    l("Название и возможности цели", "Target name and capabilities", "Назва й можливості цілі"), lines = 2, limit = 3000, enabled = !ui.busy)
                 PromptShape(options, !ui.busy, model::options)
                 if (ui.catalog.isNotEmpty()) {
                     Choice(l("Модель генерации", "Generation model", "Модель генерації"), provider.model.ifBlank { browseModels },
@@ -103,36 +115,20 @@ fun StudioScreen(ui: UiState, model: StudioViewModel) {
                     Choice(l("Проект", "Project", "Проєкт"), projects[ui.projectId] ?: noProject,
                         projects.keys.toList(), { projects.getValue(it) }, enabled = !ui.busy, select = model::useProject)
                 }
-                TextButton(onClick = { advanced = !advanced }) {
-                    Text(if (advanced) l("Свернуть параметры", "Hide options", "Згорнути параметри")
-                        else l("Расширенные параметры", "Advanced options", "Розширені параметри"))
+                AdvancedOptions(options, !ui.busy, model::options) {
+                    model.configure { it.copy(options = options) }
+                    model.status("saved")
                 }
-                if (advanced) {
-                    AdvancedOptions(options, !ui.busy, model::options) {
-                        model.configure { it.copy(options = options) }
-                        model.status("saved")
-                    }
-                    if (options.depth.requests > 1) {
-                        val stages = listOf(Stage.ANALYZE, Stage.DRAFT, Stage.REVIEW, Stage.FINAL)
-                        Choice(l("Отдельный этап", "Run a single stage", "Окремий етап"),
-                            l("Выберите этап для запуска", "Choose a stage to run", "Виберіть етап для запуску"),
-                            stages, { it.title[language] }, enabled = !ui.busy && ui.concept.isNotBlank()) {
-                            model.prepare(false, only = it)
-                        }
+                if (options.depth.requests > 1) {
+                    val stages = listOf(Stage.ANALYZE, Stage.DRAFT, Stage.REVIEW, Stage.FINAL)
+                    Choice(l("Отдельный этап", "Run a single stage", "Окремий етап"),
+                        l("Выберите этап для запуска", "Choose a stage to run", "Виберіть етап для запуску"),
+                        stages, { it.title[language] }, enabled = !ui.busy && ui.concept.isNotBlank()) {
+                        model.prepare(false, only = it)
                     }
                 }
             }
-            ui.interview?.let { interview ->
-                Panel {
-                    Section(l("Уточняющие вопросы", "Clarifying questions", "Уточнювальні питання"))
-                    interview.questions.forEach { question ->
-                        Text(question, style = MaterialTheme.typography.bodyMedium)
-                        val answer = interview.answers.firstOrNull { it.first == question }?.second.orEmpty()
-                        Field(answer, { model.interviewAnswer(question, it) }, l("Ответ можно пропустить", "Optional answer", "Відповідь можна пропустити"),
-                            lines = 2, maxLines = 5, limit = 3000, enabled = !ui.busy)
-                    }
-                }
-            }
+            ui.interview?.let { interview -> InterviewPanel(interview, !ui.busy, model::interviewAnswer) }
             if (ui.busy) RunProgress(ui)
             val interviewMode = options.mode == Mode.INTERVIEW || options.questions
             if (interviewMode) OutlinedButton(onClick = { model.prepare(true) }, modifier = Modifier.fillMaxWidth(),

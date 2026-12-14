@@ -20,7 +20,9 @@ data class DesktopDrafts(
     val editor: EditorState? = null,
     val master: MasterSpec = MasterSpec(),
     val chat: List<ChatTurn> = emptyList(),
-    val app: AppSpec = AppSpec()
+    val app: AppSpec = AppSpec(),
+    val auto: Boolean = true,
+    val repo: RepoAttachment? = null
 )
 
 @Serializable

@@ -101,6 +101,56 @@ class GenerationTest {
         assertTrue(result.body.isEmpty())
     }
 
+    @Test fun interviewKeepsThreeFactQuestionsWithDefaults() = runTest {
+        // A synthetic reply that breaks the rules: five questions, design work, options in mixed markup.
+        val provider = MockProvider { """
+            1. На какой платформе работает приложение? | Android | Windows | Web
+            2. **Какую архитектуру вы предлагаете?** | MVVM | MVI
+            3. Какие риски вы видите?
+            4. Как проверить готовность? | Тесты проходят | Ручная проверка
+            5. Кто пользователи? | Новички | Специалисты | Все | Лишний
+            6. Какой срок?
+        """.trimIndent() }
+        val result = engine.run(engine.plan(input, listOf(free), ask = true), provider, false)
+        assertEquals(listOf("На какой платформе работает приложение?", "Как проверить готовность?", "Кто пользователи?"), result.questions)
+        assertEquals(listOf("Android", "Windows", "Web"), result.choices.getValue("На какой платформе работает приложение?"))
+        assertEquals(listOf("Новички", "Специалисты", "Все"), result.choices.getValue("Кто пользователи?"))
+        val system = provider.requests.single().system
+        assertTrue(system.contains("at most 3 questions"))
+        assertTrue(system.contains("Never ask the user to design the solution"))
+    }
+
+    @Test fun interviewMayFindNothingToAsk() = runTest {
+        val result = engine.run(engine.plan(input, listOf(free), ask = true), MockProvider { "NONE" }, false)
+        assertTrue(result.noQuestions)
+        assertTrue(result.questions.isEmpty())
+        assertEquals("questions_invalid", runCatching {
+            engine.run(engine.plan(input, listOf(free), ask = true), MockProvider { "Здесь нет вопросов." }, false)
+        }.exceptionOrNull()?.message)
+    }
+
+    @Test fun unansweredQuestionsGoOutWithTheirDefault() = runTest {
+        val interview = null.merge(listOf("Какая платформа?", "Какой срок?"), mapOf("Какая платформа?" to listOf("Android", "Web")))
+            .copy(answers = emptyList())
+        assertEquals(listOf("Какая платформа?" to "Android"), interview.defaults)
+        assertEquals(listOf("Какой срок?"), interview.undecided)
+        val provider = MockProvider { "Готовый промпт" }
+        val data = input.copy(openQuestions = interview.undecided, assumed = interview.defaults,
+            options = input.options.copy(questions = true))
+        engine.run(engine.plan(data, listOf(free)), provider, false)
+        val user = provider.requests.single().user
+        assertTrue(user.contains("\"assumed\":\"Android\""))
+        // An answered question keeps its answer, not the default.
+        val answered = interview.copy(answers = listOf("Какая платформа?" to "Web"))
+        assertTrue(answered.defaults.isEmpty())
+    }
+
+    @Test fun olderInterviewDraftsStillLoad() {
+        val old = wireJson.decodeFromString<Interview>("""{"questions":["Какой срок?"],"answers":[{"first":"Какой срок?","second":"Неделя"}]}""")
+        assertTrue(old.choices.isEmpty())
+        assertEquals("Неделя", old.answered.single().second)
+    }
+
     @Test fun smallContextBlocksBeforeRequest() = runTest {
         val tiny = free.copy(context = 100)
         val api = MockProvider { "No" }

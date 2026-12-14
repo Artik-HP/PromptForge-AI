@@ -4,13 +4,40 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.staticCompositionLocalOf
 
 /** Shared by the Android and Windows apps; each shows the screens it supports. */
-enum class Screen { STUDIO, EDITOR, HISTORY, LIBRARY, MASTER, APP, ASSISTANT, PROJECTS, COMPARE, ANALYTICS, SETTINGS, HELP }
+enum class Screen { HOME, STUDIO, EDITOR, HISTORY, LIBRARY, PROJECTS, TOOLS, REPO, APP, MASTER, ASSISTANT, COMPARE, ANALYTICS, SETTINGS, HELP }
+
+/** The five main sections of navigation; every screen belongs to one of them (settings to none). */
+enum class Section(val home: Screen) { HOME(Screen.HOME), STUDIO(Screen.STUDIO), EDITOR(Screen.EDITOR), LIBRARY(Screen.HISTORY), TOOLS(Screen.TOOLS) }
+
+val Section.title: Label get() = when (this) {
+    Section.HOME -> label("Главная", "Home", "Головна")
+    Section.STUDIO -> label("Студия", "Studio", "Студія")
+    Section.EDITOR -> label("Редактор", "Editor", "Редактор")
+    Section.LIBRARY -> label("Библиотека", "Library", "Бібліотека")
+    Section.TOOLS -> label("Инструменты", "Tools", "Інструменти")
+}
+
+val Screen.section: Section? get() = when (this) {
+    Screen.HOME -> Section.HOME
+    Screen.STUDIO -> Section.STUDIO
+    Screen.EDITOR -> Section.EDITOR
+    Screen.HISTORY, Screen.LIBRARY, Screen.PROJECTS -> Section.LIBRARY
+    Screen.TOOLS, Screen.REPO, Screen.APP, Screen.MASTER, Screen.ASSISTANT, Screen.COMPARE, Screen.ANALYTICS, Screen.HELP -> Section.TOOLS
+    Screen.SETTINGS -> null
+}
+
+/** Library tabs and the tools list, in display order. */
+val libraryScreens = listOf(Screen.HISTORY, Screen.LIBRARY, Screen.PROJECTS)
+val toolScreens = listOf(Screen.REPO, Screen.APP, Screen.MASTER, Screen.ASSISTANT, Screen.COMPARE, Screen.ANALYTICS, Screen.HELP)
 
 val LocalLanguage =staticCompositionLocalOf { Language.RU }
 @Composable fun l(ru: String, en: String, uk: String) = label(ru, en, uk)[LocalLanguage.current]
 @Composable fun Label.local() = get(LocalLanguage.current)
 
 val Screen.title: Label get() = when (this) {
+    Screen.HOME -> label("Главная", "Home", "Головна")
+    Screen.TOOLS -> label("Инструменты", "Tools", "Інструменти")
+    Screen.REPO -> label("Задача в репозитории", "Repository task", "Завдання в репозиторії")
     Screen.STUDIO -> label("Студия", "Studio", "Студія")
     Screen.EDITOR -> label("Редактор", "Editor", "Редактор")
     Screen.HISTORY -> label("История", "History", "Історія")
@@ -89,6 +116,29 @@ val errorLabels = mapOf(
     "question_limit" to label("Вопрос помощнику — до 4000 символов.", "Questions to the assistant are limited to 4,000 characters.", "Питання помічнику — до 4000 символів."),
     "assist_context_empty" to label("Выбранный текст пуст. Выберите другой источник или «Без текста».", "The selected text is empty. Pick another source or “No text”.", "Вибраний текст порожній. Виберіть інше джерело або «Без тексту»."),
     "variable_invalid" to label("Имя переменной начинается с буквы и содержит буквы, цифры, _ или -.", "A variable name starts with a letter and uses letters, digits, _ or -.", "Ім’я змінної починається з літери й містить літери, цифри, _ або -."),
-    "copied" to label("Текст скопирован.", "Text copied.", "Текст скопійовано.")
+    "copied" to label("Текст скопирован.", "Text copied.", "Текст скопійовано."),
+    "no_questions" to label("Уточнять нечего: данных хватает. Нажмите «Сгенерировать».", "Nothing to clarify: the task has enough detail. Press Generate.", "Уточнювати нічого: даних досить. Натисніть «Згенерувати»."),
+    "repo_invalid" to label("Не похоже на адрес репозитория. Введите owner/repo или ссылку https://github.com/owner/repo.", "This is not a repository address. Enter owner/repo or https://github.com/owner/repo.", "Це не схоже на адресу репозиторію. Введіть owner/repo або посилання https://github.com/owner/repo."),
+    "issue_invalid" to label("Введите номер задачи (например, 42) или ссылку на issue.", "Enter an issue number (for example 42) or an issue link.", "Введіть номер задачі (наприклад, 42) або посилання на issue."),
+    "gh_auth" to label("GitHub не принял токен: он неверный или истёк. Создайте новый и сохраните его.", "GitHub rejected the token: it is wrong or expired. Create a new one and save it.", "GitHub не прийняв токен: він хибний або закінчився. Створіть новий і збережіть його."),
+    "gh_forbidden" to label("Нет доступа. Проверьте, что токену выдан этот репозиторий и права Contents и Metadata на чтение.", "No access. Check that the token covers this repository with read access to Contents and Metadata.", "Немає доступу. Перевірте, що токену надано цей репозиторій і права Contents та Metadata на читання."),
+    "gh_not_found" to label("Репозиторий не найден или он приватный. Проверьте адрес; для приватного сохраните токен.", "Repository not found, or it is private. Check the address; for a private one save a token.", "Репозиторій не знайдено або він приватний. Перевірте адресу; для приватного збережіть токен."),
+    "gh_branch" to label("Ветка или коммит не найдены, либо репозиторий пуст. Проверьте ссылку.", "Branch or commit not found, or the repository is empty. Check the link.", "Гілку чи коміт не знайдено або репозиторій порожній. Перевірте посилання."),
+    "gh_rate" to label("Исчерпан лимит запросов GitHub. Время, когда можно повторить, показано на экране репозитория. С токеном лимит выше.", "GitHub request limit reached. The time you can retry is shown on the repository screen. A token raises the limit.", "Вичерпано ліміт запитів GitHub. Час, коли можна повторити, показано на екрані репозиторію. З токеном ліміт вищий."),
+    "gh_network" to label("Нет связи с GitHub. Проверьте интернет и повторите.", "Cannot reach GitHub. Check the internet connection and retry.", "Немає зв’язку з GitHub. Перевірте інтернет і повторіть."),
+    "gh_server" to label("GitHub временно недоступен. Повторите через несколько минут.", "GitHub is temporarily unavailable. Retry in a few minutes.", "GitHub тимчасово недоступний. Повторіть за кілька хвилин."),
+    "gh_redirect" to label("GitHub перенаправил запрос на неизвестный адрес. Запрос остановлен, токен не отправлен.", "GitHub redirected to an unknown address. The request was stopped and no token was sent.", "GitHub перенаправив запит на невідому адресу. Запит зупинено, токен не надіслано."),
+    "gh_invalid" to label("GitHub вернул непонятный ответ. Повторите позже.", "GitHub returned an unexpected response. Retry later.", "GitHub повернув незрозумілу відповідь. Повторіть пізніше."),
+    "gh_rejected" to label("GitHub отклонил запрос. Проверьте адрес и токен.", "GitHub rejected the request. Check the address and token.", "GitHub відхилив запит. Перевірте адресу й токен."),
+    "gh_too_large" to label("Ответ GitHub слишком большой. Выберите ветку поменьше или нужные файлы вручную.", "The GitHub response is too large. Pick a smaller branch or choose files manually.", "Відповідь GitHub завелика. Виберіть меншу гілку або потрібні файли вручну."),
+    "repo_loaded" to label("Карта репозитория готова.", "Repository map is ready.", "Карту репозиторію готово."),
+    "repo_current" to label("Карта актуальна: новых коммитов нет.", "The map is up to date: no new commits.", "Карта актуальна: нових комітів немає."),
+    "repo_access_ok" to label("Доступ есть: репозиторий читается.", "Access confirmed: the repository can be read.", "Доступ є: репозиторій читається."),
+    "token_saved" to label("Токен сохранён в зашифрованном виде на этом устройстве.", "The token is saved encrypted on this device.", "Токен збережено в зашифрованому вигляді на цьому пристрої."),
+    "token_invalid" to label("Токен выглядит неверно. Скопируйте его целиком, он начинается с github_pat_ или ghp_.", "The token looks wrong. Copy it whole; it starts with github_pat_ or ghp_.", "Токен виглядає хибно. Скопіюйте його повністю, він починається з github_pat_ або ghp_."),
+    "repo_map_required" to label("Сначала загрузите карту репозитория.", "Load the repository map first.", "Спершу завантажте карту репозиторію."),
+    "repo_linked" to label("Репозиторий привязан к проекту.", "The repository is linked to the project.", "Репозиторій прив’язано до проєкту."),
+    "repo_consent" to label("Подтвердите отправку материалов репозитория провайдеру.", "Confirm sending repository material to the provider.", "Підтвердьте надсилання матеріалів репозиторію провайдеру."),
+    "onboarding_done" to label("Готово. Опишите задачу и нажмите «Создать промпт».", "Done. Describe the task and press Create prompt.", "Готово. Опишіть завдання й натисніть «Створити промпт».")
 )
 

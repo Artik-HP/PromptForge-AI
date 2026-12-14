@@ -50,9 +50,10 @@ private val dark = darkColorScheme(
     onSurface = Color(0xFFF1EBFA), onSurfaceVariant = Color(0xFFC6BFD4), outlineVariant = Color(0xFF484354)
 )
 
-/** Screens of the Windows app. Projects, comparison and help stay Android-only for now. */
-val desktopScreens = listOf(Screen.STUDIO, Screen.EDITOR, Screen.HISTORY, Screen.LIBRARY, Screen.MASTER,
-    Screen.APP, Screen.ASSISTANT, Screen.ANALYTICS, Screen.SETTINGS)
+/** Screens of the Windows app. Comparison and help stay Android-only for now. */
+val desktopScreens = listOf(Screen.HOME, Screen.STUDIO, Screen.EDITOR, Screen.HISTORY, Screen.LIBRARY, Screen.PROJECTS, Screen.TOOLS,
+    Screen.REPO, Screen.APP, Screen.MASTER, Screen.ASSISTANT, Screen.ANALYTICS, Screen.SETTINGS)
+val desktopTools = toolScreens.filter { it in desktopScreens }
 
 fun copyText(text: String) = Toolkit.getDefaultToolkit().systemClipboard.setContents(StringSelection(text), null)
 
@@ -66,6 +67,7 @@ fun chooseFile(parent: Frame?, title: String, save: Boolean, name: String = ""):
 @Composable
 fun DesktopApp(model: DesktopModel, window: Frame? = null) {
     val ui by model.ui.collectAsState()
+    val repo by model.repo.ui.collectAsState()
     val language = ui.archive.settings.language
     val night = when (ui.archive.settings.theme) { Theme.SYSTEM -> isSystemInDarkTheme(); Theme.DARK -> true; Theme.LIGHT -> false }
     CompositionLocalProvider(LocalLanguage provides language) {
@@ -81,11 +83,15 @@ fun DesktopApp(model: DesktopModel, window: Frame? = null) {
                     NavigationRail(containerColor = MaterialTheme.colorScheme.surfaceContainer, header = {
                         Glyph("spark", MaterialTheme.colorScheme.primary, Modifier.padding(top = 12.dp, bottom = 8.dp).size(28.dp))
                     }) {
-                        desktopScreens.forEach { screen ->
-                            NavigationRailItem(selected = ui.screen == screen, onClick = { model.show(screen) },
-                                icon = { Glyph(screen.name, LocalContentColor.current, Modifier.size(21.dp)) },
-                                label = { Text(screen.title.local(), maxLines = 1, style = MaterialTheme.typography.labelSmall) })
+                        Section.entries.forEach { section ->
+                            NavigationRailItem(selected = ui.screen.section == section, onClick = { model.show(section.home) },
+                                icon = { Glyph(section.home.name, LocalContentColor.current, Modifier.size(21.dp)) },
+                                label = { Text(section.title.local(), maxLines = 1, style = MaterialTheme.typography.labelSmall) })
                         }
+                        Spacer(Modifier.weight(1f))
+                        NavigationRailItem(selected = ui.screen == Screen.SETTINGS, onClick = { model.show(Screen.SETTINGS) },
+                            icon = { Glyph("gear", LocalContentColor.current, Modifier.size(21.dp)) },
+                            label = { Text(Screen.SETTINGS.title.local(), maxLines = 1, style = MaterialTheme.typography.labelSmall) })
                     }
                     Column(Modifier.weight(1f).fillMaxHeight()) {
                         if (ui.busy) Surface(color = MaterialTheme.colorScheme.surfaceContainerHigh) {
@@ -100,9 +106,23 @@ fun DesktopApp(model: DesktopModel, window: Frame? = null) {
                             if (!ui.ready) CircularProgressIndicator(Modifier.padding(40.dp))
                             else Box(Modifier.widthIn(max = 1040.dp).fillMaxSize()) {
                                 when (ui.screen) {
+                                    Screen.HOME -> if (!ui.archive.settings.onboarded && ui.archive.prompts.isEmpty() && !ui.hasKey)
+                                        Onboarding(ui.hasKey && ui.catalog.isNotEmpty(), ui.loadingModels,
+                                            { language -> model.configure { it.copy(language = language) } }, model::connectOpenRouter, model::finishOnboarding)
+                                    else HomeContent(ui.concept, model::home) { model.show(Screen.STUDIO) }
                                     Screen.EDITOR -> EditorPane(ui, model, window)
-                                    Screen.HISTORY -> HistoryPane(ui, model)
-                                    Screen.LIBRARY -> LibraryPane(ui, model)
+                                    Screen.HISTORY, Screen.LIBRARY, Screen.PROJECTS -> Column(Modifier.fillMaxSize()) {
+                                        LibraryTabs(ui.screen) { screen -> model.show(screen) }
+                                        Box(Modifier.weight(1f)) {
+                                            when (ui.screen) {
+                                                Screen.HISTORY -> HistoryPane(ui, model)
+                                                Screen.LIBRARY -> LibraryPane(ui, model)
+                                                else -> ProjectsPane(ui, model)
+                                            }
+                                        }
+                                    }
+                                    Screen.TOOLS -> ToolsContent(desktopTools, model::show)
+                                    Screen.REPO -> RepoContent(repo, model.repo, ui.archive.projects, model::repoBuild, model::repoImprove, model::linkRepo)
                                     Screen.MASTER -> MasterPane(ui, model)
                                     Screen.APP -> AppPane(ui, model)
                                     Screen.ASSISTANT -> AssistantPane(ui, model)
@@ -141,6 +161,13 @@ private fun Dialogs(ui: DesktopState, model: DesktopModel) {
                 "\n\n${plan.profile.name} · ${plan.model.id}\n" + l("Бюджет", "Budget", "Бюджет") + " ${usd(plan.budget)}\n" +
                 l("Оценка расхода", "Estimated spend", "Оцінка витрат") + " ≈ ${usd(plan.estimate)}",
             l("Разрешить этот вопрос", "Authorize this question", "Дозволити це питання"), model::dismissAssist, model::approveAssist)
+    }
+    ui.repoConsent?.let { proposal ->
+        ui.repoAttachment?.let { attachment ->
+            RepoConsentDialog(attachment, proposal.plan.input.profile.name,
+                proposal.estimate.setScale(6, java.math.RoundingMode.UP).stripTrailingZeros().toPlainString(),
+                model::dismissRepoConsent, model::approveRepo)
+        }
     }
     ui.confirm?.let { Confirm(it.title[language], it.body[language], it.action[language], model::dismissConfirm, model::acceptConfirm) }
     ui.fill?.let { (template, variables) -> FillDialog(template.title, variables, model::dismissFill, model::applyFill,

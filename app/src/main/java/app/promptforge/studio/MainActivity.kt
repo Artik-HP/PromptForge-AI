@@ -39,7 +39,8 @@ class MainActivity : ComponentActivity() {
         if (savedInstanceState == null) receive(intent)
         setContent {
             val ui by model.ui.collectAsStateWithLifecycle()
-            ForgeApp(ui, model)
+            val repo by model.repo.ui.collectAsStateWithLifecycle()
+            ForgeApp(ui, repo, model)
         }
     }
 
@@ -77,11 +78,10 @@ private val dark = darkColorScheme(
     surfaceContainerLow = Color(0xFF1A1925), surfaceContainerHigh = Color(0xFF2B2938),
     onSurface = Color(0xFFF1EBFA), onSurfaceVariant = Color(0xFFC6BFD4), outlineVariant = Color(0xFF484354)
 )
-private val navScreens = listOf(Screen.STUDIO, Screen.EDITOR, Screen.HISTORY, Screen.LIBRARY)
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun ForgeApp(ui: UiState, model: StudioViewModel) {
+private fun ForgeApp(ui: UiState, repo: RepoState, model: StudioViewModel) {
     val language = ui.archive.settings.language
     val night = when (ui.archive.settings.theme) { Theme.SYSTEM -> isSystemInDarkTheme(); Theme.DARK -> true; Theme.LIGHT -> false }
     val context = LocalContext.current
@@ -96,7 +96,6 @@ private fun ForgeApp(ui: UiState, model: StudioViewModel) {
     CompositionLocalProvider(LocalLanguage provides language) {
         MaterialTheme(colorScheme = if (night) dark else light) {
             val messages = remember { SnackbarHostState() }
-            var menu by remember { mutableStateOf(false) }
             val import = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
                 if (uri != null) model.importFile(uri, false)
             }
@@ -125,10 +124,9 @@ private fun ForgeApp(ui: UiState, model: StudioViewModel) {
                 messages.showSnackbar((errorLabels[code] ?: errorLabels.getValue("operation_error"))[language])
                 if (model.ui.value.status == code) model.status(null)
             }
-            BackHandler(ui.screen != Screen.STUDIO && !menu) { model.show(Screen.STUDIO) }
+            BackHandler(ui.screen != Screen.HOME) { model.show(if (ui.screen in toolScreens) Screen.TOOLS else Screen.HOME) }
             BoxWithConstraints(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
                 val wide = maxWidth >= 720.dp
-                val more = l("Ещё", "More", "Ще")
                 Scaffold(
                     topBar = {
                         Surface(color = MaterialTheme.colorScheme.background) {
@@ -151,14 +149,11 @@ private fun ForgeApp(ui: UiState, model: StudioViewModel) {
                     },
                     bottomBar = {
                         if (!wide) NavigationBar(containerColor = MaterialTheme.colorScheme.surfaceContainer) {
-                            navScreens.forEach { screen ->
-                                NavigationBarItem(selected = ui.screen == screen, onClick = { model.show(screen) },
-                                    icon = { Glyph(screen.name, LocalContentColor.current, Modifier.size(21.dp)) },
-                                    label = { Text(screen.title.local(), maxLines = 1) })
+                            Section.entries.forEach { section ->
+                                NavigationBarItem(selected = ui.screen.section == section, onClick = { model.show(section.home) },
+                                    icon = { Glyph(section.home.name, LocalContentColor.current, Modifier.size(21.dp)) },
+                                    label = { Text(section.title.local(), maxLines = 1) })
                             }
-                            NavigationBarItem(selected = ui.screen !in navScreens, onClick = { menu = true },
-                                icon = { Glyph("more", LocalContentColor.current, Modifier.size(21.dp)) },
-                                label = { Text(more, maxLines = 1) })
                         }
                     },
                     snackbarHost = { SnackbarHost(messages) }
@@ -166,14 +161,14 @@ private fun ForgeApp(ui: UiState, model: StudioViewModel) {
                     Row(Modifier.padding(padding).fillMaxSize().imePadding()) {
                         if (wide) Column(Modifier.width(176.dp).fillMaxHeight().verticalScroll(rememberScrollState()).padding(12.dp),
                             verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Screen.entries.forEach { screen ->
-                                val selected = ui.screen == screen
+                            Section.entries.forEach { section ->
+                                val selected = ui.screen.section == section
                                 Surface(shape = RoundedCornerShape(16.dp),
                                     color = if (selected) MaterialTheme.colorScheme.secondaryContainer else Color.Transparent) {
-                                    Row(Modifier.fillMaxWidth().clickable(role = Role.Tab) { model.show(screen) }.padding(12.dp),
+                                    Row(Modifier.fillMaxWidth().clickable(role = Role.Tab) { model.show(section.home) }.padding(12.dp),
                                         horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
-                                        Glyph(screen.name, MaterialTheme.colorScheme.onSurfaceVariant, Modifier.size(22.dp))
-                                        Text(screen.title.local(), style = MaterialTheme.typography.labelLarge)
+                                        Glyph(section.home.name, MaterialTheme.colorScheme.onSurfaceVariant, Modifier.size(22.dp))
+                                        Text(section.title.local(), style = MaterialTheme.typography.labelLarge)
                                     }
                                 }
                             }
@@ -182,14 +177,27 @@ private fun ForgeApp(ui: UiState, model: StudioViewModel) {
                         else Box(Modifier.weight(1f).fillMaxHeight(), contentAlignment = Alignment.TopCenter) {
                             Box(Modifier.widthIn(max = 900.dp).fillMaxWidth().fillMaxHeight()) {
                                 when (ui.screen) {
+                                    Screen.HOME -> if (!ui.archive.settings.onboarded && ui.archive.prompts.isEmpty() && !ui.hasKey)
+                                        Onboarding(ui.hasKey && ui.catalog.isNotEmpty(), ui.loadingModels,
+                                            { language -> model.configure { it.copy(language = language) } }, model::connectOpenRouter, model::finishOnboarding)
+                                    else HomeContent(ui.concept, { action -> model.home(action) }, { model.show(Screen.STUDIO) })
                                     Screen.STUDIO -> StudioScreen(ui, model)
                                     Screen.EDITOR -> EditorScreen(ui, model, { import.launch(arrayOf("*/*")) }, export)
-                                    Screen.HISTORY -> HistoryScreen(ui, model)
-                                    Screen.LIBRARY -> LibraryScreen(ui, model)
+                                    Screen.HISTORY, Screen.LIBRARY, Screen.PROJECTS -> Column(Modifier.fillMaxSize()) {
+                                        LibraryTabs(ui.screen, model::show)
+                                        Box(Modifier.weight(1f)) {
+                                            when (ui.screen) {
+                                                Screen.HISTORY -> HistoryScreen(ui, model)
+                                                Screen.LIBRARY -> LibraryScreen(ui, model)
+                                                else -> ProjectsScreen(ui, model)
+                                            }
+                                        }
+                                    }
+                                    Screen.TOOLS -> ToolsContent(toolScreens, model::show)
+                                    Screen.REPO -> RepoContent(repo, model.repo, ui.archive.projects, model::repoBuild, model::repoImprove, model::linkRepo)
                                     Screen.MASTER -> MasterScreen(ui, model)
                                     Screen.APP -> AppScreen(ui, model)
                                     Screen.ASSISTANT -> AssistantScreen(ui, model)
-                                    Screen.PROJECTS -> ProjectsScreen(ui, model)
                                     Screen.COMPARE -> CompareScreen(ui, model)
                                     Screen.ANALYTICS -> AnalyticsScreen(ui)
                                     Screen.SETTINGS -> SettingsScreen(ui, model, { model.exportBackup(export) }, { backup.launch(arrayOf("*/*")) })
@@ -200,13 +208,12 @@ private fun ForgeApp(ui: UiState, model: StudioViewModel) {
                     }
                 }
             }
-            if (menu) ModalBottomSheet(onDismissRequest = { menu = false }) {
-                Screen.entries.filterNot { it in navScreens }.forEach { screen ->
-                    ListItem(headlineContent = { Text(screen.title.local()) },
-                        leadingContent = { Glyph(screen.name, MaterialTheme.colorScheme.primary, Modifier.size(23.dp)) },
-                        modifier = Modifier.clickable { menu = false; model.show(screen) })
+            ui.repoConsent?.let { proposal ->
+                ui.repoAttachment?.let { attachment ->
+                    RepoConsentDialog(attachment, proposal.plan.input.profile.name,
+                        proposal.estimate.setScale(6, java.math.RoundingMode.UP).stripTrailingZeros().toPlainString(),
+                        model::dismissRepoConsent) { model.approveRepo(proposal) }
                 }
-                Spacer(Modifier.height(20.dp))
             }
             ui.proposal?.let { proposal ->
                 val plan = proposal.plan

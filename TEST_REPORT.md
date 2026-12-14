@@ -1,5 +1,24 @@
 # Отчёт о проверке PromptForge AI
 
+## Версия 1.7.0 · «Задача в репозитории», упрощённый интерфейс · 2026-12-14
+
+| Файл | Размер | SHA-256 |
+| --- | --- | --- |
+| [PromptForge-AI-v1.7.0.apk](dist/PromptForge-AI-v1.7.0.apk) | 14 108 278 байт | `61241E3710DCC0AE60DEB3AFC0A069BC0180A5030FC89278548C6D9F3F88BCA8` |
+| [PromptForge-AI-Windows-v1.7.0.msi](dist/PromptForge-AI-Windows-v1.7.0.msi) | 78 393 896 байт | `7E042AD0D7383CB70C2D72504B3AD25B02D48FAAAA7AC9C60F4F6BBA0481901A` |
+| [PromptForge-AI-Windows-v1.7.0.zip](dist/PromptForge-AI-Windows-v1.7.0.zip) | 77 317 703 байт | `5AE219F776E4B78068BBD4E93CB2AE5EE178E34D529618C28D37F98D87049A49` |
+
+APK: versionCode 10, versionName 1.7.0, отладочная подпись `CN=Android Debug`, `apksigner verify` пройден. MSI сохраняет прежний `upgradeUuid`.
+
+| Проверка | Результат |
+| --- | --- |
+| `.\gradlew.bat testDebugUnitTest lintDebug exportDebugApk :desktop:test` | Android 127 тестов, Windows 113 тестов, без падений; lint 0 ошибок, 15 предупреждений |
+| `.\gradlew.bat :desktop:exportWindowsZip :desktop:exportWindowsMsi` | Успешно |
+| `.\gradlew.bat connectedDebugAndroidTest` на `PromptForge_API35` | 11 из 11 |
+| `.\scripts\audit-dependencies.ps1` | 133 компонента Maven, совпадений в OSV нет |
+
+**Не проверено в этом прогоне:** smoke-сценарий обновления поверх 1.6.0, чтение репозиториев GitHub по сети (логика проверена синтетическими ответами в `GitHubTest`, `RepoMapTest`, `RepoTaskTest`, `RepoWorkbenchTest`), качество промптов на живых моделях (расход 0 USD), экраны Windows вручную.
+
 ## Версия 1.6.0 (включает 1.5.0) · мета-промпты, виды промптов, «Программа с нуля» · 2026-12-08
 
 | Файл | Размер | SHA-256 |

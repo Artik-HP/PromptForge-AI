@@ -15,7 +15,7 @@ data class Proposal(
 )
 data class EditorDraft(val title: String, val text: TextFieldValue, val format: Format, val projectId: String)
 data class UiState(
-    val screen: Screen = Screen.STUDIO,
+    val screen: Screen = Screen.HOME,
     val archive: Archive = Archive(),
     val ready: Boolean = false,
     val concept: String = "",
@@ -46,7 +46,12 @@ data class UiState(
     val assistContext: AssistContext = AssistContext.NONE,
     val assistProposal: AssistPlan? = null,
     val master: MasterSpec = MasterSpec(),
-    val app: AppSpec = AppSpec()
+    val app: AppSpec = AppSpec(),
+    /** The studio picks the mode from the text until the user chooses one. */
+    val auto: Boolean = true,
+    /** Repository material in the studio text; each run that sends it needs [repoConsent] first. */
+    val repoAttachment: RepoAttachment? = null,
+    val repoConsent: Proposal? = null
 )
 data class ExportFile(val name: String, val mime: String, val body: String)
 data class TemplateFill(val template: Template, val variables: List<String>)
@@ -67,6 +72,13 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     private var clearingWorkspace = false
     private var incoming: String? = null
     var pendingExport: ExportFile? = null
+    /** GitHub reading; maps and the draft stay in no-backup storage, the token in [KeyVault]. */
+    val repo = RepoWorkbench(viewModelScope, RepoStore(application.noBackupFilesDir.toPath().resolve("repos")),
+        object : RepoWorkbench.TokenStore {
+            override fun get() = keys.get(githubKeyProfile)
+            override fun put(token: String) = keys.put(githubKeyProfile, token)
+            override fun delete() { keys.delete(githubKeyProfile) }
+        }, { code -> status(code) })
 
     init {
         viewModelScope.launch {
@@ -89,6 +101,8 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                         projectId = if (it.ready) it.projectId else
                             initialDraft?.projectId?.takeIf { key -> archive.projects.any { project -> project.id == key } }.orEmpty(),
                         interview = if (it.ready) it.interview else initialDraft?.interview,
+                        auto = if (it.ready) it.auto else initialDraft?.auto ?: true,
+                        repoAttachment = if (it.ready) it.repoAttachment else initialDraft?.repo,
                         editor = restoredEditor,
                         editorUncommitted = if (it.ready) it.editorUncommitted else
                             restoredEditor != null && archive.prompts.none { prompt -> prompt.id == restoredEditor.id },
@@ -126,16 +140,38 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     fun status(code: String?) = state.update { it.copy(status = code) }
     fun concept(text: String) {
         if (text.length <= MAX_TEXT) updateStudio {
-            it.copy(concept = text, interview = it.interview.takeIf { _ -> sameInterviewTask(it.concept, text) })
+            val options = if (it.auto) it.options.withSuggestion(suggestMode(text)) else it.options
+            it.copy(concept = text, options = options, repoAttachment = it.repoAttachment.takeIf { _ -> text.isNotBlank() },
+                interview = it.interview.takeIf { _ -> sameInterviewTask(it.concept, text) && it.options.sameInterviewScope(options) })
         }
         else status("text_limit")
     }
+    /** A mode or kind the user picks by hand ends the automatic choice. */
     fun options(options: GenerationOptions) = updateStudio {
-        it.copy(options = options, interview = it.interview.takeIf { _ -> it.options.sameInterviewScope(options) })
+        it.copy(options = options, auto = it.auto && options.mode == it.options.mode && options.kind == it.options.kind,
+            interview = it.interview.takeIf { _ -> it.options.sameInterviewScope(options) })
+    }
+    fun home(action: HomeAction) = when (action) {
+        HomeAction.WRITE -> updateStudio {
+            it.copy(screen = Screen.STUDIO, auto = true,
+                options = if (it.concept.isBlank()) it.options.copy(mode = Mode.CREATE, kind = PromptKind.AUTO) else it.options)
+        }
+        HomeAction.IMPROVE -> updateStudio {
+            it.copy(screen = Screen.STUDIO, auto = false, options = it.options.copy(mode = Mode.IMPROVE, kind = PromptKind.AUTO),
+                interview = it.interview.takeIf { _ -> it.options.mode == Mode.IMPROVE })
+        }
+        HomeAction.REPO -> show(Screen.REPO)
+        HomeAction.APP -> show(Screen.APP)
+        HomeAction.ASSISTANT -> show(Screen.ASSISTANT)
+    }
+    fun autoMode() = updateStudio {
+        val suggestion = suggestMode(it.concept)
+        val options = it.options.copy(mode = suggestion.mode, kind = suggestion.kind)
+        it.copy(auto = true, options = options, interview = it.interview.takeIf { _ -> it.options.sameInterviewScope(options) })
     }
     fun useProject(key: String) {
         val current = ui.value
-        proposeStudioDraft(StudioDraft(current.concept, current.options, key))
+        proposeStudioDraft(StudioDraft(current.concept, current.options, key, repo = current.repoAttachment, auto = current.auto))
     }
     fun dismissProposal() = state.update { it.copy(proposal = null) }
     fun edit(prompt: Prompt) {
@@ -236,7 +272,8 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     }
     private fun loadStudioDraft(draft: StudioDraft) = updateStudio(immediate = true) {
         it.copy(concept = draft.concept, options = draft.options, projectId = draft.projectId,
-            interview = it.keptInterview(draft), pendingStudioDraft = null, screen = Screen.STUDIO)
+            interview = it.keptInterview(draft), pendingStudioDraft = null, screen = Screen.STUDIO,
+            repoAttachment = draft.repo.takeIf { _ -> draft.concept.isNotBlank() }, auto = draft.auto)
     }
     private fun updateStudio(immediate: Boolean = false, change: (UiState) -> UiState) {
         state.update(change)
@@ -269,8 +306,8 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     private fun scheduleStudioSave(immediate: Boolean = false) {
         val snapshot = ui.value
         if (!snapshot.ready || clearingWorkspace) return
-        val draft = StudioDraft(snapshot.concept, snapshot.options, snapshot.projectId, snapshot.interview)
-            .takeIf { it.concept.isNotEmpty() }
+        val draft = StudioDraft(snapshot.concept, snapshot.options, snapshot.projectId, snapshot.interview,
+            snapshot.repoAttachment, snapshot.auto).takeIf { it.concept.isNotEmpty() }
         draftSave?.cancel()
         draftSave = work {
             if (!immediate) delay(350)
@@ -337,12 +374,14 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
             val input = GenerationInput(source, options, selected, settings.instructions,
                 current.archive.projects.firstOrNull { it.id == (fragment?.projectId ?: current.projectId) },
                 current.archive.categories.firstOrNull { it.id == options.category },
-                interview?.answered.orEmpty(), fragment != null, interview?.open.orEmpty())
+                interview?.answered.orEmpty(), fragment != null, interview?.undecided.orEmpty(), interview?.defaults.orEmpty())
             val plan = engine.plan(input, current.catalog, ask, only)
             // A budget that cannot cover even the first stage would only fail after the approval.
             require(engine.estimate(plan.copy(stages = plan.stages.take(1))) <= plan.budget) { "budget_exceeded" }
             val proposal = Proposal(plan, selection, fragment, engine.estimate(plan))
-            if (plan.paid) state.update { it.copy(proposal = proposal) } else run(proposal, false)
+            // Repository material needs its own consent before the usual spending approval.
+            if (fragment == null && current.repoAttachment != null) state.update { it.copy(repoConsent = proposal) }
+            else if (plan.paid) state.update { it.copy(proposal = proposal) } else run(proposal, false)
         } catch (error: Exception) {
             status(errorCode(error))
         }
@@ -475,6 +514,57 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         status("phases_saved")
     }
 
+    // "Repository task": built offline; only "Improve with AI" sends anything, after its own consent.
+    fun repoBuild(text: String) = edit(Prompt(title = titleOf(text), body = text, format = Format.MARKDOWN,
+        mode = Mode.REPO, category = "code", projectId = repo.ui.value.draft.projectId.takeIf { key -> ui.value.archive.projects.any { it.id == key } }.orEmpty()))
+    fun repoImprove(text: String, attachment: RepoAttachment) {
+        val current = ui.value
+        val project = repo.ui.value.draft.projectId.takeIf { key -> current.archive.projects.any { it.id == key } } ?: current.projectId
+        proposeStudioDraft(StudioDraft(text, current.options.copy(mode = Mode.REPO, category = "code", kind = PromptKind.CODING),
+            project, repo = attachment, auto = false))
+    }
+    fun linkRepo(projectId: String, map: RepoMap) = work {
+        val project = ui.value.archive.projects.firstOrNull { it.id == projectId } ?: error("operation_error")
+        store.put(project.withRepoMap(map))
+        status("repo_linked")
+    }
+    fun dismissRepoConsent() = state.update { it.copy(repoConsent = null) }
+    fun approveRepo(proposal: Proposal) {
+        if (ui.value.repoConsent != proposal) return
+        dismissRepoConsent()
+        if (proposal.plan.paid) state.update { it.copy(proposal = proposal) } else run(proposal, false)
+    }
+
+    // First run: language → OpenRouter key or "without AI" → first prompt.
+    fun connectOpenRouter(key: String) {
+        if (modelJob?.isActive == true) return
+        modelJob = work {
+            state.update { it.copy(loadingModels = true, status = null) }
+            try {
+                val profile = ui.value.archive.settings.providers.firstOrNull { it.openRouter } ?: ProviderProfile()
+                withContext(Dispatchers.IO) { keys.put(profile, key.trim()) }
+                store.configure { settings ->
+                    settings.copy(activeProvider = profile.id, providers = settings.providers.filterNot { it.id == profile.id } + profile)
+                }
+                updateKeyFlag(profile)
+                val api = withContext(Dispatchers.IO) { ChatApi(profile, keys.get(profile)) }
+                api.check()
+                val models = api.models()
+                val chosen = models.firstOrNull { it.id == profile.model } ?: freeDefault(models) ?: error("model_missing")
+                store.configure { it.replaceProvider(it.provider.copy(model = chosen.id)) }
+                state.update { it.copy(catalog = models, catalogEndpoint = connection(profile), catalogTime = System.currentTimeMillis()) }
+                status("connection_ok")
+            } finally { state.update { it.copy(loadingModels = false) } }
+        }
+    }
+    fun finishOnboarding(firstPrompt: String?) = work {
+        store.configure { it.copy(onboarded = true) }
+        if (firstPrompt.isNullOrBlank()) { show(Screen.HOME); return@work }
+        concept(firstPrompt.trim())
+        show(Screen.STUDIO)
+        if (ui.value.hasKey && ui.value.catalog.isNotEmpty()) prepare(false) else status("onboarding_done")
+    }
+
     fun interviewAnswer(question: String, answer: String) {
         if (answer.length > 3000) { status("context_limit"); return }
         updateStudio {
@@ -508,8 +598,10 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                         withContext(NonCancellable) { store.put(record) }
                     })
                 }
-                if (value.questions.isNotEmpty()) {
-                    updateStudio { it.copy(interview = it.interview.merge(value.questions), screen = Screen.STUDIO) }
+                if (value.noQuestions) {
+                    status("no_questions")
+                } else if (value.questions.isNotEmpty()) {
+                    updateStudio { it.copy(interview = it.interview.merge(value.questions, value.choices), screen = Screen.STUDIO) }
                 } else {
                     val prompt = if (proposal.editor != null && proposal.fragmentRange != null) {
                         val before = proposal.editor
@@ -659,6 +751,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
             masterSave?.cancelAndJoin()
             appSave?.cancelAndJoin()
             withContext(Dispatchers.IO) { keys.clear() }
+            repo.erase()
             store.restore(Archive(), clearStudioDraft = true)
             state.update { UiState(ready = true, status = "deleted") }
         } finally {

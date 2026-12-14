@@ -165,6 +165,21 @@ class DeviceTest {
         assertEquals(listOf(Hint.TOO_SHORT, Hint.NO_FORMAT, Hint.NO_CHECKS), checkPrompt("Сделай отчёт"))
     }
 
+    /** 1.7.0 shipped a JVM-only inline flag that ICU rejects; these patterns must compile and match on Android. */
+    @Test fun modeHintsInterviewAndRepoMaskingWorkWithAndroidIcuRegex() {
+        assertEquals(Mode.IMPROVE, suggestMode("Ты — опытный редактор.\nЗадача: сократи письмо.\nФормат ответа: один абзац.").mode)
+        assertEquals(Mode.CREATE, suggestMode("письмо клиенту о переносе сроков").mode)
+        assertEquals(PromptKind.IMAGE, suggestMode("НАРИСУЙ кота в космосе").kind)
+        assertEquals(PromptKind.CODING, suggestMode("Найди баг в коде функции оплаты").kind)
+        assertTrue(suggestMode("https://github.com/octo/demo").repository)
+        val (questions, choices) = parseQuestions("1. Какой стек? | Kotlin | Swift\n2. **Какую архитектуру вы предлагаете?** | MVVM | MVI\nNONE")
+        assertEquals(listOf("Какой стек?"), questions)
+        assertEquals(listOf("Kotlin", "Swift"), choices["Какой стек?"])
+        assertFalse(maskSecrets("token = ghp_" + "a".repeat(36)).contains("ghp_"))
+        assertEquals(FileKind.SECRET, classifyPath("app/.env.local"))
+        assertEquals("octo/demo", parseRepoRef("https://github.com/octo/demo/tree/main").slug)
+    }
+
     @Test fun templateVariablesWorkWithAndroidIcuRegex() {
         val input = "План для {{аудитория}}. Тема {{тема}}."
         assertEquals(listOf("аудитория", "тема"), templateVariables(input))

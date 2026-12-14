@@ -25,20 +25,56 @@ fun StudioPane(ui: DesktopState, model: DesktopModel) {
     val options = ui.options
     val language = LocalLanguage.current
     val enabled = !ui.busy
+    val expert = ui.archive.settings.expert
+    var more by remember { mutableStateOf(false) }
+    var picking by remember { mutableStateOf(false) }
+    val suggestion = remember(ui.concept) { suggestMode(ui.concept).takeIf { ui.concept.isNotBlank() } }
+    if (picking) ModePicker(options.mode, { picking = false }, { model.autoMode(); picking = false }) { mode ->
+        model.options(options.copy(mode = mode)); picking = false
+    }
     Page {
         Heading(Screen.STUDIO.title.local(), l("Во что превратим идею?", "What will you turn your idea into?", "На що перетворимо ідею?"))
         Panel {
-            Section(l("Режим работы", "Mode", "Режим роботи"), modeHelp())
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                Mode.entries.forEach { mode ->
-                    FilterChip(mode == options.mode, { model.options(options.copy(mode = mode)) }, { Text(mode.title.local()) }, enabled = enabled)
+            if (expert) {
+                Section(l("Режим работы", "Mode", "Режим роботи"), modeHelp())
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Mode.entries.forEach { mode ->
+                        FilterChip(mode == options.mode, { model.options(options.copy(mode = mode)) }, { Text(mode.title.local()) }, enabled = enabled)
+                    }
                 }
             }
-            Field(ui.concept, model::concept, l("Идея или исходный промпт", "Idea or original prompt", "Ідея або вихідний промпт"),
+            Field(ui.concept, model::concept, l("Опишите задачу или вставьте промпт", "Describe the task or paste a prompt", "Опишіть завдання або вставте промпт"),
                 lines = 6, maxLines = 18, limit = Int.MAX_VALUE, enabled = enabled)
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.Center) {
-                Text("${ui.concept.characters()} ${l("симв.", "chars", "симв.")} · ~${tokenEstimate(ui.concept)} ${l("ток.", "tokens", "ток.")}",
-                    Modifier.align(Alignment.CenterVertically), style = MaterialTheme.typography.labelMedium)
+            Text("${ui.concept.characters()} ${l("симв.", "chars", "симв.")} · ~${tokenEstimate(ui.concept)} ${l("ток.", "tokens", "ток.")}",
+                style = MaterialTheme.typography.labelMedium)
+            if (!expert) ModeHint(options, suggestion, ui.auto, { picking = true }, { model.show(Screen.REPO) })
+            ui.repoAttachment?.let { attachment ->
+                Text(l("Материалы репозитория", "Repository material", "Матеріали репозиторію") + ": ${attachment.slug} · " +
+                    l("файлов", "files", "файлів") + " ${attachment.files.size} · ~${attachment.tokens} " + l("ток.", "tokens", "ток."),
+                    style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                Choice(l("Для какой нейросети", "Target AI", "Для якої нейромережі"), options.target, targets.map { it.name }, { it },
+                    Modifier.weight(1f), enabled) { model.options(options.copy(target = it)) }
+                val none = l("Без проекта", "No project", "Без проєкту")
+                if (ui.archive.projects.isNotEmpty()) {
+                    val projects = mapOf("" to none) + ui.archive.projects.associate { it.id to it.title }
+                    Choice(l("Проект", "Project", "Проєкт"), projects[ui.projectId] ?: none, projects.keys.toList(), { projects.getValue(it) },
+                        Modifier.weight(1f), enabled, select = model::useProject)
+                }
+            }
+            if (options.target == "Custom") Field(options.targetContext, { model.options(options.copy(targetContext = it)) },
+                l("Название и возможности цели", "Target name and capabilities", "Назва й можливості цілі"), lines = 2, limit = 3000, enabled = enabled)
+            if (!expert) TextButton(onClick = { more = !more }) {
+                Text(if (more) l("Скрыть дополнительное", "Hide more options", "Сховати додаткове") else l("Дополнительно", "More options", "Додатково"))
+            }
+        }
+        if (expert || more) Panel {
+            Section(l("Параметры запуска", "Run settings", "Налаштування запуску"), l(
+                "Модель генерации обрабатывает текст. Нулевой бюджет допускает только бесплатные модели OpenRouter, остальные запуски требуют разрешения.",
+                "The generation model processes the text. A zero budget allows only free OpenRouter models; other runs need approval.",
+                "Модель генерації обробляє текст. Нульовий бюджет дозволяє лише безплатні моделі OpenRouter, інші запуски потребують дозволу."))
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 TextButton(onClick = { model.show(Screen.LIBRARY) }) { Text(l("Из шаблона", "Use template", "Із шаблону")) }
                 builderScreen(options.mode)?.let { screen ->
                     TextButton(onClick = {
@@ -50,24 +86,14 @@ fun StudioPane(ui: DesktopState, model: DesktopModel) {
                     Text(l("Очистить черновик", "Clear draft", "Очистити чернетку"))
                 }
             }
-        }
-        Panel {
-            Section(l("Параметры запуска", "Run settings", "Налаштування запуску"), l(
-                "Целевая нейросеть определяет стиль итогового промпта. Модель генерации обрабатывает текст. Нулевой бюджет допускает только бесплатные модели OpenRouter, остальные запуски требуют разрешения.",
-                "The target AI shapes the result. The generation model processes the text. A zero budget allows only free OpenRouter models; other runs need approval.",
-                "Цільова нейромережа визначає стиль результату. Модель генерації обробляє текст. Нульовий бюджет дозволяє лише безплатні моделі OpenRouter, інші запуски потребують дозволу."))
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 val depth = Depth.entries.associateWith { it.title[language] }
                 Choice(l("Глубина", "Depth", "Глибина"), depth.getValue(options.depth), Depth.entries, { depth.getValue(it) },
                     Modifier.weight(1f), enabled, { "×${it.requests}" }) { model.options(options.copy(depth = it)) }
-                Choice(l("Целевая нейросеть", "Target AI", "Цільова нейромережа"), options.target, targets.map { it.name }, { it },
-                    Modifier.weight(1f), enabled) { model.options(options.copy(target = it)) }
                 val names = (categories.map { it.key } + ui.archive.categories.map { it.id }).associateWith { categoryName(ui.archive, it, language) }
                 Choice(l("Категория", "Category", "Категорія"), categoryName(ui.archive, options.category, language),
                     names.keys.toList(), { names.getValue(it) }, Modifier.weight(1f), enabled) { model.options(options.copy(category = it)) }
             }
-            if (options.target == "Custom") Field(options.targetContext, { model.options(options.copy(targetContext = it)) },
-                l("Название и возможности цели", "Target name and capabilities", "Назва й можливості цілі"), lines = 2, limit = 3000, enabled = enabled)
             PromptShape(options, enabled, model::options)
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 val languages = mapOf(Language.RU to "Русский", Language.EN to "English", Language.UK to "Українська")
@@ -101,16 +127,7 @@ fun StudioPane(ui: DesktopState, model: DesktopModel) {
             Text(l("Творческая свобода", "Creative freedom", "Творча свобода") + " · " + (options.creativity * 100).toInt() + "%")
             Slider(options.creativity, { model.options(options.copy(creativity = it)) }, enabled = enabled)
         }
-        ui.interview?.let { interview ->
-            Panel {
-                Section(l("Уточняющие вопросы", "Clarifying questions", "Уточнювальні питання"))
-                interview.questions.forEach { question ->
-                    Text(question)
-                    Field(interview.answers.firstOrNull { it.first == question }?.second.orEmpty(), { model.interviewAnswer(question, it) },
-                        l("Ответ можно пропустить", "Optional answer", "Відповідь можна пропустити"), lines = 2, maxLines = 5, limit = 3000, enabled = enabled)
-                }
-            }
-        }
+        ui.interview?.let { interview -> InterviewPanel(interview, enabled, model::interviewAnswer) }
         if (ui.busy && ui.stage != Stage.ASSIST && ui.stream.isNotBlank()) Panel {
             Text(ui.stream.takeLast(2400), style = MaterialTheme.typography.bodySmall)
         }
@@ -248,14 +265,20 @@ fun HistoryPane(ui: DesktopState, model: DesktopModel) {
     var query by remember { mutableStateOf("") }
     var favorites by remember { mutableStateOf(false) }
     val copySuffix = l(" (копия)", " (copy)", " (копія)")
+    val project = ui.archive.projects.firstOrNull { it.id == ui.historyProjectId }
     val shown = ui.archive.prompts.filter {
-        (!favorites || it.favorite) && (query.isBlank() || it.title.contains(query, true) || it.body.contains(query, true))
+        (project == null || it.projectId == project.id) &&
+            (!favorites || it.favorite) && (query.isBlank() || it.title.contains(query, true) || it.body.contains(query, true))
     }
     Page {
         Heading(Screen.HISTORY.title.local(), "${ui.archive.prompts.size}")
         Panel {
             Field(query, { query = it }, l("Поиск по названию и тексту", "Search title and text", "Пошук за назвою й текстом"))
-            FilterChip(favorites, { favorites = !favorites }, { Text(l("Избранное", "Favorites", "Обране")) })
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                FilterChip(favorites, { favorites = !favorites }, { Text(l("Избранное", "Favorites", "Обране")) })
+                if (project != null) FilterChip(true, { model.showProjectHistory(null) },
+                    { Text(l("Проект", "Project", "Проєкт") + ": " + project.title + " ✕") })
+            }
         }
         if (shown.isEmpty()) Text(l("Записей нет.", "No records.", "Записів немає."))
         shown.take(200).forEach { prompt ->
@@ -409,6 +432,7 @@ fun SettingsPane(ui: DesktopState, model: DesktopModel, window: Frame?) {
                     model.configure { it.copy(theme = selected) }
                 }
             }
+            ExpertToggle(settings.expert) { expert -> model.configure { it.copy(expert = expert) } }
             var instructions by remember(settings.instructions) { mutableStateOf(settings.instructions) }
             Field(instructions, { instructions = it }, l("Постоянные пользовательские инструкции", "Global prompt preferences", "Постійні користувацькі інструкції"), lines = 3, limit = 8000)
             TextButton(onClick = { model.configure { it.copy(instructions = instructions, options = ui.options) }; model.status("saved") }) {
@@ -429,5 +453,59 @@ fun SettingsPane(ui: DesktopState, model: DesktopModel, window: Frame?) {
                 TextButton(onClick = model::eraseAll, enabled = enabled) { Text(l("Удалить все данные", "Delete all data", "Видалити всі дані")) }
             }
         }
+    }
+}
+
+/** Projects on Windows: context and instructions for the studio, history per project, a linked repository. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun ProjectsPane(ui: DesktopState, model: DesktopModel) {
+    var editing by remember { mutableStateOf<Project?>(null) }
+    Page {
+        Heading(Screen.PROJECTS.title.local(), l(
+            "Контекст и инструкции проекта добавляются к каждому запуску студии, а промпты сохраняются в его историю.",
+            "A project's context and instructions are added to every studio run and its prompts go to its history.",
+            "Контекст та інструкції проєкту додаються до кожного запуску студії, а промпти зберігаються в його історію."))
+        Button(onClick = { editing = Project(title = "") }) { Text(l("Новый проект", "New project", "Новий проєкт")) }
+        if (ui.archive.projects.isEmpty()) Panel { Text(l("Проектов пока нет.", "No projects yet.", "Проєктів ще немає.")) }
+        ui.archive.projects.forEach { project ->
+            Panel {
+                Section(project.title.ifBlank { "—" })
+                val count = ui.archive.prompts.count { it.projectId == project.id }
+                Text(l("Промптов", "Prompts", "Промптів") + ": $count" + (if (project.repo.isEmpty()) "" else " · GitHub: ${project.repo}") +
+                    (if (ui.projectId == project.id) " · " + l("выбран в студии", "selected in the studio", "вибрано в студії") else ""),
+                    style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                if (project.context.isNotBlank()) Text(project.context, maxLines = 3, overflow = TextOverflow.Ellipsis,
+                    style = MaterialTheme.typography.bodySmall)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    FilledTonalButton(onClick = { model.useProject(project.id); model.show(Screen.STUDIO) }, enabled = !ui.busy) {
+                        Text(l("В студию", "Open in studio", "До студії"))
+                    }
+                    TextButton(onClick = { model.showProjectHistory(project.id) }) { Text(l("Промпты", "Prompts", "Промпти")) }
+                    TextButton(onClick = { editing = project }) { Text(l("Изменить", "Edit", "Змінити")) }
+                    TextButton(onClick = { model.deleteProject(project) }, enabled = !ui.busy) { Text(l("Удалить", "Delete", "Видалити")) }
+                }
+            }
+        }
+    }
+    editing?.let { item ->
+        var title by remember(item.id) { mutableStateOf(item.title) }
+        var context by remember(item.id) { mutableStateOf(item.context) }
+        var instructions by remember(item.id) { mutableStateOf(item.instructions) }
+        AlertDialog(onDismissRequest = { editing = null },
+            title = { Text(if (item.title.isEmpty()) l("Новый проект", "New project", "Новий проєкт") else item.title) },
+            text = {
+                Column(Modifier.widthIn(min = 520.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Field(title, { title = it }, l("Название", "Title", "Назва"), limit = 120)
+                    Field(context, { context = it }, l("Контекст проекта", "Project context", "Контекст проєкту"), lines = 4, limit = 24_000)
+                    Field(instructions, { instructions = it }, l("Инструкции проекта", "Project instructions", "Інструкції проєкту"), lines = 3, limit = 8000)
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    model.saveProject(item.copy(title = title.trim(), context = context, instructions = instructions)); editing = null
+                }, enabled = title.isNotBlank()) { Text(l("Сохранить", "Save", "Зберегти")) }
+            },
+            dismissButton = { TextButton(onClick = { editing = null }) { Text(l("Отмена", "Cancel", "Скасувати")) } })
     }
 }

@@ -12,6 +12,7 @@ import androidx.compose.ui.unit.dp
 fun builderScreen(mode: Mode): Screen? = when (mode) {
     Mode.MASTER, Mode.META -> Screen.MASTER
     Mode.BLUEPRINT -> Screen.APP
+    Mode.REPO -> Screen.REPO
     else -> null
 }
 

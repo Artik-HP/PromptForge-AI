@@ -15,7 +15,9 @@ data class GenerationInput(
     val category: CustomCategory? = null,
     val answers: List<Pair<String, String>> = emptyList(),
     val fragment: Boolean = false,
-    val openQuestions: List<String> = emptyList()
+    val openQuestions: List<String> = emptyList(),
+    /** Unanswered questions with their default answer; the model treats them as stated assumptions. */
+    val assumed: List<Pair<String, String>> = emptyList()
 )
 data class PlannedStage(val stage: Stage, val model: Model, val maxOutput: Int)
 data class GenerationPlan(
@@ -26,8 +28,44 @@ data class GenerationPlan(
 )
 data class GenerationOutput(
     val body: String, val notes: List<StageNote>, val questions: List<String> = emptyList(),
-    val estimatedSavings: Int? = null
+    val estimatedSavings: Int? = null,
+    val choices: Map<String, List<String>> = emptyMap(),
+    /** The questions stage found nothing worth asking. */
+    val noQuestions: Boolean = false
 )
+
+/** Interview rules: few questions, only missing facts, each with ready answers. */
+internal const val QUESTIONS_RULE =
+    "Ask at most 3 questions, and only about facts that are missing from the source, cannot be reasonably inferred and would change the prompt: " +
+        "for example the stack or platform, the goal or audience, hard constraints, or how success is checked. " +
+        "Never restate the task. Never ask the user to design the solution, choose an architecture, list risks or do any other part of your work. " +
+        "Skip a question whose answer would not change the result. Do not repeat questions that are already answered. " +
+        "Write each question on its own line as: question? | option | option | option — 2 or 3 short, concrete options, the most likely one first; it is used as the default. " +
+        "If nothing important is missing, return exactly NONE. No preamble."
+
+/** Questions that hand the model's own work back to the user; dropped even if a model asks them. */
+private val designQuestion = Regex(
+    "(какой должна быть архитектур|какую архитектур|каков[аы]? архитектур|какие (возможные |основные )?риски|предложите|придумайте|как бы вы|" +
+        "what (should the |would the )?architecture|which architecture|what (are the )?(main |possible )?risks|which risks|how would you|propose a|come up with|" +
+        "яка має бути архітектур|яку архітектур|які (можливі |основні )?ризики|запропонуйте|вигадайте)", RegexOption.IGNORE_CASE)
+
+/** Reads "question? | option | option" lines. Older plain lines are accepted without options. */
+internal fun parseQuestions(text: String): Pair<List<String>, Map<String, List<String>>> {
+    val questions = mutableListOf<String>()
+    val choices = linkedMapOf<String, List<String>>()
+    text.lineSequence().map { it.trim().replace(Regex("^([-*]|\\d+[.)])\\s+"), "").removeSurrounding("**").trim() }
+        .filter { it.contains('?') }
+        .forEach { line ->
+            val question = line.substringBefore('?').trim().trim('*').trim() + "?"
+            if (question.length !in 4..1000 || designQuestion.containsMatchIn(question) || question in questions) return@forEach
+            val options = line.substringAfter('?').split('|').map { it.trim().trim('*', '"', '«', '»').trim() }
+                .filter { it.isNotEmpty() && it.length <= 200 }.distinct().take(3)
+            questions += question
+            if (options.isNotEmpty()) choices[question] = options
+        }
+    val kept = questions.take(3)
+    return kept to choices.filterKeys { it in kept }
+}
 
 internal const val EFFICIENT_PROMPT_RULE =
     "Use the shortest instruction that preserves the goal, inputs, mandatory constraints, output contract and success checks. " +
@@ -69,7 +107,7 @@ internal const val PROMPT_SHAPE_REVIEW =
 
 /** Modes whose result is a single prompt and therefore follow [PROMPT_ENGINE_RULE]. */
 val Mode.singlePrompt: Boolean get() = this in setOf(Mode.CREATE, Mode.IMPROVE, Mode.OPTIMIZE, Mode.ADAPT, Mode.INTERVIEW)
-private val groundedModes = setOf(Mode.META, Mode.BLUEPRINT, Mode.CHAIN, Mode.MASTER)
+private val groundedModes = setOf(Mode.META, Mode.BLUEPRINT, Mode.CHAIN, Mode.MASTER, Mode.REPO)
 
 /** The run budget in USD; shared by generation and the assistant. */
 fun runBudget(options: GenerationOptions): BigDecimal =
@@ -92,6 +130,7 @@ class GenerationEngine {
         require(input.globalInstructions.length <= 8000 && (input.project?.context?.length ?: 0) <= 24_000 &&
             (input.project?.instructions?.length ?: 0) <= 8000 && (input.category?.instructions?.length ?: 0) <= 4000 &&
             input.answers.size <= MAX_QUESTIONS && input.answers.all { it.first.length <= 1000 && it.second.length <= 3000 } &&
+            input.assumed.size <= MAX_QUESTIONS && input.assumed.all { it.first.length <= 1000 && it.second.length <= 200 } &&
             input.openQuestions.size <= MAX_QUESTIONS && input.openQuestions.all { it.length <= 1000 }) { "context_limit" }
         val budget = runBudget(options)
         require(only != Stage.ASSIST) { "settings_invalid" }
@@ -142,6 +181,8 @@ class GenerationEngine {
         var reserved = BigDecimal.ZERO
         var finalBody = ""
         var questions = emptyList<String>()
+        var choices = emptyMap<String, List<String>>()
+        var noQuestions = false
         var estimatedSavings: Int? = null
         val input = plan.input
         for ((stage, model, output) in plan.stages) {
@@ -172,9 +213,11 @@ class GenerationEngine {
                 require(reserved <= plan.budget) { "budget_exceeded" }
                 when (stage) {
                     Stage.QUESTIONS -> {
-                        questions = text.lineSequence().map { it.trim().replace(Regex("^([-*]|\\d+[.)])\\s+"), "").removeSurrounding("**").trim() }
-                            .filter { it.endsWith('?') && it.length <= 1000 }.distinct().take(4).toList()
-                        require(questions.isNotEmpty()) { "questions_invalid" }
+                        val parsed = parseQuestions(text)
+                        questions = parsed.first
+                        choices = parsed.second
+                        noQuestions = questions.isEmpty() && text.trim().trimEnd('.').equals("NONE", ignoreCase = true)
+                        require(questions.isNotEmpty() || noQuestions) { "questions_invalid" }
                     }
                     Stage.FINAL -> {
                         if (input.options.mode == Mode.VARIANTS && !input.fragment) {
@@ -210,7 +253,7 @@ class GenerationEngine {
                 usage(result.record(input.profile, stage, if (stage == Stage.FINAL) estimatedSavings else null))
             }
         }
-        return GenerationOutput(finalBody, notes, questions, estimatedSavings)
+        return GenerationOutput(finalBody, notes, questions, estimatedSavings, choices, noQuestions)
     }
 
     private fun checkLimit(body: String, options: GenerationOptions) {
@@ -256,7 +299,7 @@ class GenerationEngine {
                 Stage.ANALYZE -> appendLine("Return only a short public summary of goal, gaps, relevant requirements, proposals and risks. No draft.")
                 Stage.DRAFT -> appendLine("Write a concise candidate artifact for independent review. Use the original request and any concept notes.")
                 Stage.REVIEW -> appendLine("Return a short public quality report with concrete fixes, omissions, contradictions, feasibility and alignment. If no draft is supplied, review the source itself. Do not rewrite the full draft.")
-                Stage.QUESTIONS -> appendLine("Return 1–4 short questions, exactly one per line ending in '?'. Focus on unresolved high-impact details. No preamble.")
+                Stage.QUESTIONS -> appendLine(QUESTIONS_RULE)
                 Stage.ASSIST -> Unit
                 Stage.FINAL -> {
                     if (options.mode == Mode.OPTIMIZE && !input.fragment)
@@ -265,7 +308,7 @@ class GenerationEngine {
                     else {
                         val goal = if (options.strict) maxOf(30, options.maxChars - 120) else options.maxChars
                         appendLine("Aim for at most $goal Unicode characters. The whole output will be checked locally; do not add an intro or enclosing code fence.")
-                        if ((engineRules || options.mode == Mode.META || options.mode == Mode.BLUEPRINT) && !efficient)
+                        if ((engineRules || options.mode in setOf(Mode.META, Mode.BLUEPRINT, Mode.REPO)) && !efficient)
                             appendLine("Return only the finished prompt; its first character is the first character of your reply.")
                         if (options.mode == Mode.VARIANTS) appendLine("Return exactly ${options.variants} variants, separated only by lines containing --- and nothing else. Do not use separator lines inside variants.")
                         if (options.mode == Mode.CHAIN) appendLine("Return 2–8 steps, separated only by lines containing --- and nothing else. Do not use separator lines inside steps.")
@@ -304,6 +347,12 @@ class GenerationEngine {
         val usesOpen = stage == Stage.QUESTIONS || input.options.mode == Mode.INTERVIEW
         if (!input.fragment && usesOpen && input.openQuestions.isNotEmpty()) put("unansweredQuestions", buildJsonArray {
             input.openQuestions.forEach { add(it) }
+        })
+        if (!input.fragment && input.assumed.isNotEmpty()) put("assumedAnswers", buildJsonArray {
+            input.assumed.forEach { (question, answer) -> add(buildJsonObject {
+                put("question", question)
+                put("assumed", answer)
+            }) }
         })
         context.forEach { (stage, text) -> put(stage.name.lowercase(), text) }
     }.toString()

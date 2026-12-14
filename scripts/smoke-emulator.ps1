@@ -55,10 +55,34 @@ function Start-Studio {
     & $adb -s $Serial shell am force-stop $app
     & $adb -s $Serial shell am start -W -n "$app/.MainActivity" | Out-Null
     Get-Node 'PromptForge AI' | Out-Null
+    # A fresh install opens the three-step first run; the smoke test works without AI.
+    if (Find-Node (Read-Screen) 'Шаг 1 / 3') {
+        Tap-Text 'Русский'
+        Tap-Text 'Работать без AI'
+        Tap-Text 'Пропустить'
+    }
+    Get-Node 'Что сделать?' | Out-Null
+    Tap-Text 'Студия'
+}
+
+function Open-Library([string]$Tab) {
+    Tap-Text 'Библиотека'
+    Tap-Text $Tab
+}
+
+function Clear-StudioDraft {
+    if (!(Find-Node (Read-Screen) 'Очистить черновик')) { Tap-Text 'Дополнительно' 4 }
+    Tap-Text 'Очистить черновик' 4
+    Tap-Text 'Очистить'
+}
+
+function Choose-Mode([string]$Mode) {
+    Tap-Text 'Сменить' 3
+    Tap-Text $Mode
 }
 
 function Test-CompactTemplate {
-    Tap-Text 'Шаблоны'
+    Open-Library 'Шаблоны'
     $action = $null
     for ($attempt = 0; $attempt -lt 4 -and !$action; $attempt++) {
         $compact = Get-Node 'Короткий и точный промпт' 9
@@ -84,12 +108,11 @@ function Test-CompactTemplate {
     Tap-Text 'Подставить в студию'
     $filled = (Read-Screen).SelectSingleNode('//node[contains(@text, "CompactFixture")]')
     if (!$filled) {
-        Get-Node 'Идея или исходный промпт' 3 | Out-Null
+        Get-Node 'Опишите задачу или вставьте промпт' 3 | Out-Null
         $filled = (Read-Screen).SelectSingleNode('//node[contains(@text, "CompactFixture")]')
     }
     if (!$filled -or $filled.text.Contains('{{задача}}')) { throw 'Compact template variable did not expand in the studio.' }
-    Tap-Text 'Очистить черновик' 4
-    Tap-Text 'Очистить'
+    Clear-StudioDraft
 }
 
 function Set-Rotation([int]$Value) {
@@ -99,8 +122,7 @@ function Set-Rotation([int]$Value) {
 }
 
 function Test-DialogKeepsInput {
-    Tap-Text 'Ещё'
-    Tap-Text 'Проекты'
+    Open-Library 'Проекты'
     Tap-Text 'Новый проект'
     Tap-Text 'Название'
     & $adb -s $Serial shell input text 'RotationFixture'
@@ -132,8 +154,7 @@ function Test-IncomingText {
     Get-Node 'Заменить черновик?' | Out-Null
     Tap-Text 'Заменить'
     Get-Node 'ColdFixture' 3 | Out-Null
-    Tap-Text 'Очистить черновик' 4
-    Tap-Text 'Очистить'
+    Clear-StudioDraft
 }
 
 function Test-EditorTools {
@@ -166,7 +187,7 @@ function Test-EditorTools {
     if ($focus -notmatch 'Chooser|intentresolver|Resolver') { throw "Share sheet did not open: $focus" }
     & $adb -s $Serial shell input keyevent 4
     Tap-Text 'Сохранить' 4
-    Tap-Text 'История'
+    Open-Library 'История'
     Tap-Text 'Поиск по названию и тексту'
     & $adb -s $Serial shell input keyevent 279
     & $adb -s $Serial shell input keyevent 4
@@ -174,15 +195,14 @@ function Test-EditorTools {
     if (!$pasted) { throw 'The filled prompt was not copied to the clipboard.' }
     if ([regex]::Matches($pasted.text, 'Return every order').Count -ne 1) { throw 'Tidy up did not remove the repeated line.' }
     Tap-Text 'Студия'
-    Tap-Text 'История'
+    Open-Library 'История'
     Tap-Text 'Дублировать' 4
     Get-Node ($name + ' (копия)') 3 | Out-Null
 }
 
 function Open-More([string]$Item) {
-    # The editor has no text that repeats a menu item, so the sheet entry is the only match.
-    Tap-Text 'Редактор'
-    Tap-Text 'Ещё'
+    # Every extra screen lives in the Tools section since 1.7.0.
+    Tap-Text 'Инструменты'
     Tap-Text $Item 2
 }
 
@@ -278,12 +298,23 @@ function Test-MetaAndAppBuilder {
     if (!(Read-Screen).SelectSingleNode('//node[starts-with(@text, "Оценка без AI: ")]')) { throw 'The local score is missing.' }
     Tap-Text 'Закрыть'
     Tap-Text 'Сохранить' 4
-    Tap-Text 'История'
+    Open-Library 'История'
     Get-Node $title 3 | Out-Null
     Open-More 'Программа с нуля'
     Tap-Text 'Очистить поля'
     Tap-Text 'Очистить'
     Get-Node 'Заполнить примером' | Out-Null
+}
+
+function Test-RepoOffline {
+    # Offline: the repository screen opens from Home and reports the network error in plain words.
+    Tap-Text 'Главная'
+    Tap-Text 'Промпт по репозиторию GitHub'
+    Tap-Text 'https://github.com/owner/repo'
+    & $adb -s $Serial shell input text 'octo/demo'
+    & $adb -s $Serial shell input keyevent 4
+    Tap-Text 'Загрузить'
+    Find-Containing 'Нет связи с GitHub' 2 | Out-Null
 }
 
 $wifi = (& $adb -s $Serial shell settings get global wifi_on).Trim()
@@ -293,29 +324,25 @@ try {
     & $adb -s $Serial shell svc data disable
     Start-Studio
     if ($CompactOnly) {
-        if (Find-Node (Read-Screen) $body) {
-            Tap-Text 'Очистить черновик' 4
-            Tap-Text 'Очистить'
-        }
+        if (Find-Node (Read-Screen) $body) { Clear-StudioDraft }
         Test-CompactTemplate
         Write-Output 'Compact template variable substitution and clearing passed.'
         return
     }
     $priorFixtureDraft = (Read-Screen).SelectNodes('//node') | Where-Object { $_.text -match '^ForgeSmoke\d+Draft$' } | Select-Object -First 1
     if ($priorFixtureDraft) {
-        Tap-Text 'Очистить черновик' 4
-        Tap-Text 'Очистить'
+        Clear-StudioDraft
         Start-Studio
     }
     if ($PreviousPromptTitle) {
-        Tap-Text 'История'
+        Open-Library 'История'
         Get-Node $PreviousPromptTitle 3 | Out-Null
         Tap-Text 'Студия'
         Write-Output "Prompt from the prior APK survived upgrade ($PreviousPromptTitle)."
     }
 
-    Tap-Text 'Аудит' 2
-    Tap-Text 'Идея или исходный промпт' 2
+    Choose-Mode 'Аудит'
+    Tap-Text 'Опишите задачу или вставьте промпт' 2
     & $adb -s $Serial shell input text $draft
     & $adb -s $Serial shell input keyevent 4
     Get-Node $draft 2 | Out-Null
@@ -338,12 +365,12 @@ try {
     Tap-Text 'Сохранить как шаблон' 3
     Get-Node 'Шаблон из редактора' | Out-Null
     Tap-Text 'Сохранить'
-    Tap-Text 'История'
+    Open-Library 'История'
     Get-Node $fixture 3 | Out-Null
     Get-Node $body 2 | Out-Null
 
     Start-Studio
-    Tap-Text 'История'
+    Open-Library 'История'
     Get-Node $fixture 3 | Out-Null
     Tap-Text $fixture
     Tap-Text $body 3
@@ -369,8 +396,7 @@ try {
     & $adb -s $Serial shell input keyevent 123
     & $adb -s $Serial shell input text 'Later'
     & $adb -s $Serial shell input keyevent 4
-    Tap-Text 'Ещё'
-    Tap-Text 'Сравнение' 2
+    Open-More 'Сравнение'
     Tap-Text 'После'
     Get-Node ($editorDraft + 'Later') 3 | Out-Null
     Tap-Text 'Редактор'
@@ -381,7 +407,7 @@ try {
     Tap-Text 'Отмена'
     Tap-Text 'Студия'
     Get-Node $draft 2 | Out-Null
-    Tap-Text 'Шаблоны'
+    Open-Library 'Шаблоны'
     Tap-Text 'Поиск шаблонов'
     & $adb -s $Serial shell input text $fixture
     & $adb -s $Serial shell input keyevent 4
@@ -390,10 +416,9 @@ try {
     Get-Node 'Заменить черновик?' | Out-Null
     Tap-Text 'Заменить'
     Get-Node $body 3 | Out-Null
-    Tap-Text 'Очистить черновик' 3
-    Tap-Text 'Очистить'
+    Clear-StudioDraft
     Start-Studio
-    Get-Node 'Идея или исходный промпт' 3 | Out-Null
+    Get-Node 'Опишите задачу или вставьте промпт' 3 | Out-Null
     if (Find-Node (Read-Screen) $body) { throw 'The cleared draft came back after restart.' }
 
     Test-CompactTemplate
@@ -402,10 +427,12 @@ try {
     Test-EditorTools
     Test-MasterAndAssistant
     Test-MetaAndAppBuilder
+    Test-RepoOffline
     Tap-Text 'Настройки'
     Get-Node 'Сохранённого ключа нет' 3 | Out-Null
+    Get-Node 'Экспертный вид' 6 | Out-Null
 
-    Write-Output "Offline editor and studio recovery, comparison, history, templates, dialogs, replacement confirmation, shared text, editor tools, master and meta prompt builder, app-from-scratch builder and assistant gate passed ($fixture)."
+    Write-Output "First run, home, offline editor and studio recovery, comparison, history, templates, dialogs, replacement confirmation, shared text, editor tools, master and meta prompt builder, app-from-scratch builder, assistant gate and offline repository error passed ($fixture)."
 } finally {
     if ($wifi -ne '0') { & $adb -s $Serial shell svc wifi enable }
     if ($mobile -ne '0' -and $mobile -ne 'null') { & $adb -s $Serial shell svc data enable }

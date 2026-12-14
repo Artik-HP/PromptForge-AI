@@ -16,11 +16,16 @@ data class DesktopProposal(val plan: GenerationPlan, val estimate: BigDecimal)
 data class Pending(val title: Label, val body: Label, val action: Label, val accept: () -> Unit)
 
 data class DesktopState(
-    val screen: Screen = Screen.STUDIO,
+    val screen: Screen = Screen.HOME,
     val ready: Boolean = false,
     val archive: Archive = Archive(),
     val concept: String = "",
     val options: GenerationOptions = GenerationOptions(),
+    val projectId: String = "",
+    val historyProjectId: String? = null,
+    val auto: Boolean = true,
+    val repoAttachment: RepoAttachment? = null,
+    val repoConsent: DesktopProposal? = null,
     val interview: Interview? = null,
     val editor: EditorState? = null,
     val master: MasterSpec = MasterSpec(),
@@ -60,6 +65,12 @@ class DesktopModel(
     private val assistant = AssistantEngine()
     private var job: Job? = null
     private var draftSave: Job? = null
+    /** GitHub reading; maps live next to the workspace files, the token in DPAPI like provider keys. */
+    val repo = RepoWorkbench(scope, RepoStore(store.directory.resolve("repos")), object : RepoWorkbench.TokenStore {
+        override fun get() = keys.get(githubKeyProfile)
+        override fun put(token: String) = keys.put(githubKeyProfile, token)
+        override fun delete() = keys.delete(githubKeyProfile)
+    }, { code -> status(code) })
 
     init {
         scope.launch {
@@ -67,6 +78,8 @@ class DesktopModel(
             val (drafts, draftsLost) = withContext(io) { store.readDrafts() }
             state.update {
                 it.copy(ready = true, archive = archive, concept = drafts.concept, options = drafts.options ?: archive.settings.options,
+                    projectId = drafts.projectId.takeIf { key -> archive.projects.any { project -> project.id == key } }.orEmpty(),
+                    auto = drafts.auto, repoAttachment = drafts.repo.takeIf { _ -> drafts.concept.isNotBlank() },
                     interview = drafts.interview, editor = drafts.editor, master = drafts.master, app = drafts.app, chat = drafts.chat,
                     status = if (archiveLost || draftsLost) "storage_recovered" else null)
             }
@@ -75,7 +88,8 @@ class DesktopModel(
     }
 
     fun status(code: String?) = state.update { it.copy(status = code) }
-    fun show(screen: Screen) = state.update { it.copy(screen = screen) }
+    fun show(screen: Screen) = state.update { it.copy(screen = screen, historyProjectId = null) }
+    fun showProjectHistory(projectId: String?) = state.update { it.copy(screen = Screen.HISTORY, historyProjectId = projectId) }
     fun dismissConfirm() = state.update { it.copy(confirm = null) }
     fun acceptConfirm() { ui.value.confirm?.let { dismissConfirm(); it.accept() } }
     private fun ask(title: Label, body: Label, action: Label, accept: () -> Unit) =
@@ -96,7 +110,7 @@ class DesktopModel(
         }
     }
     private fun snapshot() = ui.value.let {
-        DesktopDrafts(it.concept, it.options, "", it.interview, it.editor, it.master, it.chat, it.app)
+        DesktopDrafts(it.concept, it.options, it.projectId, it.interview, it.editor, it.master, it.chat, it.app, it.auto, it.repoAttachment)
     }
     /** Called when the window closes: writes drafts on the calling thread. */
     fun flush() {
@@ -107,11 +121,37 @@ class DesktopModel(
     // Studio
     fun concept(text: String) {
         if (text.length > MAX_TEXT) { status("text_limit"); return }
-        changeDrafts { it.copy(concept = text, interview = it.interview.takeIf { _ -> sameInterviewTask(it.concept, text) }) }
+        changeDrafts {
+            val options = if (it.auto) it.options.withSuggestion(suggestMode(text)) else it.options
+            it.copy(concept = text, options = options, repoAttachment = it.repoAttachment.takeIf { _ -> text.isNotBlank() },
+                interview = it.interview.takeIf { _ -> sameInterviewTask(it.concept, text) && it.options.sameInterviewScope(options) })
+        }
     }
+    /** A mode or kind the user picks by hand ends the automatic choice. */
     fun options(options: GenerationOptions) = changeDrafts {
-        it.copy(options = options, interview = it.interview.takeIf { _ -> it.options.sameInterviewScope(options) })
+        it.copy(options = options, auto = it.auto && options.mode == it.options.mode && options.kind == it.options.kind,
+            interview = it.interview.takeIf { _ -> it.options.sameInterviewScope(options) })
     }
+    fun autoMode() = changeDrafts {
+        val suggestion = suggestMode(it.concept)
+        val options = it.options.copy(mode = suggestion.mode, kind = suggestion.kind)
+        it.copy(auto = true, options = options, interview = it.interview.takeIf { _ -> it.options.sameInterviewScope(options) })
+    }
+    fun home(action: HomeAction) = when (action) {
+        HomeAction.WRITE -> changeDrafts {
+            it.copy(screen = Screen.STUDIO, auto = true,
+                options = if (it.concept.isBlank()) it.options.copy(mode = Mode.CREATE, kind = PromptKind.AUTO) else it.options)
+        }
+        HomeAction.IMPROVE -> changeDrafts {
+            it.copy(screen = Screen.STUDIO, auto = false, options = it.options.copy(mode = Mode.IMPROVE, kind = PromptKind.AUTO),
+                interview = it.interview.takeIf { _ -> it.options.mode == Mode.IMPROVE })
+        }
+        HomeAction.REPO -> show(Screen.REPO)
+        HomeAction.APP -> show(Screen.APP)
+        HomeAction.ASSISTANT -> show(Screen.ASSISTANT)
+    }
+    /** The project gives context to the next runs and keeps their prompts in its history. */
+    fun useProject(key: String) = changeDrafts { it.copy(projectId = key.takeIf { id -> it.archive.projects.any { p -> p.id == id } }.orEmpty()) }
     fun interviewAnswer(question: String, answer: String) {
         if (answer.length > 3000) { status("context_limit"); return }
         changeDrafts {
@@ -121,10 +161,11 @@ class DesktopModel(
         }
     }
     /** Replaces the studio text, asking first when other text would be lost. */
-    fun toStudio(text: String, options: GenerationOptions = ui.value.options) {
+    fun toStudio(text: String, options: GenerationOptions = ui.value.options, attachment: RepoAttachment? = null, projectId: String? = null) {
         val current = ui.value
         if (current.busy) { status("busy"); return }
-        val load = { changeDrafts { it.copy(concept = text, options = options, interview = null, screen = Screen.STUDIO) } }
+        val load = { changeDrafts { it.copy(concept = text, options = options, interview = null, screen = Screen.STUDIO,
+            repoAttachment = attachment, auto = attachment == null && it.auto, projectId = projectId ?: it.projectId) } }
         if (current.concept.isNotBlank() && current.concept != text) ask(
             label("Заменить черновик?", "Replace draft?", "Замінити чернетку?"),
             label("В студии уже есть текст. Он будет заменён новым.", "The studio already has text. It will be replaced.", "У студії вже є текст. Його буде замінено."),
@@ -133,7 +174,7 @@ class DesktopModel(
     }
     fun clearStudio() = ask(label("Очистить черновик?", "Clear draft?", "Очистити чернетку?"),
         label("Текст черновика будет удалён.", "The draft text will be deleted.", "Текст чернетки буде видалено."),
-        label("Очистить", "Clear", "Очистити")) { changeDrafts { it.copy(concept = "", interview = null) } }
+        label("Очистить", "Clear", "Очистити")) { changeDrafts { it.copy(concept = "", interview = null, repoAttachment = null) } }
 
     private fun DesktopState.requireCatalog() {
         val selected = archive.settings.provider
@@ -148,17 +189,27 @@ class DesktopModel(
             current.requireCatalog()
             val settings = current.archive.settings
             val input = GenerationInput(current.concept, current.options, settings.provider, settings.instructions,
+                project = current.archive.projects.firstOrNull { it.id == current.projectId },
                 category = current.archive.categories.firstOrNull { it.id == current.options.category },
-                answers = current.interview?.answered.orEmpty(), openQuestions = current.interview?.open.orEmpty())
+                answers = current.interview?.answered.orEmpty(), openQuestions = current.interview?.undecided.orEmpty(),
+                assumed = current.interview?.defaults.orEmpty())
             val plan = engine.plan(input, current.catalog, questions)
             require(engine.estimate(plan.copy(stages = plan.stages.take(1))) <= plan.budget) { "budget_exceeded" }
             val proposal = DesktopProposal(plan, engine.estimate(plan))
-            if (plan.paid) state.update { it.copy(proposal = proposal) } else generate(proposal, false)
+            // Repository material needs its own consent before the usual spending approval.
+            if (current.repoAttachment != null) state.update { it.copy(repoConsent = proposal) }
+            else if (plan.paid) state.update { it.copy(proposal = proposal) } else generate(proposal, false)
         } catch (error: Exception) {
             status(code(error))
         }
     }
     fun dismissProposal() = state.update { it.copy(proposal = null) }
+    fun dismissRepoConsent() = state.update { it.copy(repoConsent = null) }
+    fun approveRepo() {
+        val proposal = ui.value.repoConsent ?: return
+        dismissRepoConsent()
+        if (proposal.plan.paid) state.update { it.copy(proposal = proposal) } else generate(proposal, false)
+    }
     fun approve() {
         val proposal = ui.value.proposal ?: return
         dismissProposal()
@@ -182,8 +233,12 @@ class DesktopModel(
             status("strict_kept")
             return@launchRun
         }
+        if (value.noQuestions) {
+            status("no_questions")
+            return@launchRun
+        }
         if (value.questions.isNotEmpty()) {
-            changeDrafts { it.copy(interview = it.interview.merge(value.questions), screen = Screen.STUDIO) }
+            changeDrafts { it.copy(interview = it.interview.merge(value.questions, value.choices), screen = Screen.STUDIO) }
             return@launchRun
         }
         val prompt = plan.input.record(value.body).copy(notes = value.notes, estimatedSavings = value.estimatedSavings)
@@ -194,7 +249,7 @@ class DesktopModel(
 
     private fun GenerationInput.record(body: String) = Prompt(
         title = titleOf(original), original = original, body = body, format = options.format, mode = options.mode,
-        category = options.category, generationOptions = options
+        category = options.category, generationOptions = options, projectId = project?.id.orEmpty()
     )
 
     private fun addUsage(record: UsageRecord) = changeArchive { it.copy(usage = listOf(record) + it.usage) }
@@ -322,6 +377,36 @@ class DesktopModel(
             status(code(error))
         }
     }
+    // Repository task: built offline; only "Improve with AI" sends anything, after its own consent.
+    private val repoProject get() = repo.ui.value.draft.projectId.takeIf { key -> ui.value.archive.projects.any { it.id == key } }
+    fun repoBuild(text: String) = openEditor(Prompt(title = titleOf(text), body = text, format = Format.MARKDOWN, mode = Mode.REPO,
+        category = "code", projectId = repoProject.orEmpty()), uncommitted = true)
+    fun repoImprove(text: String, attachment: RepoAttachment) = toStudio(text,
+        ui.value.options.copy(mode = Mode.REPO, category = "code", kind = PromptKind.CODING), attachment, repoProject)
+    fun linkRepo(projectId: String, map: RepoMap) {
+        changeArchive { archive -> archive.copy(projects = archive.projects.map { if (it.id == projectId) it.withRepoMap(map) else it }) }
+        status("repo_linked")
+    }
+
+    // Projects
+    fun saveProject(project: Project) {
+        changeArchive { archive ->
+            archive.copy(projects = if (archive.projects.any { it.id == project.id }) archive.projects.map { if (it.id == project.id) project else it }
+                else archive.projects + project)
+        }
+        status("saved")
+    }
+    fun deleteProject(project: Project) = ask(label("Удалить проект?", "Delete project?", "Видалити проєкт?"),
+        label("Промпты проекта останутся в истории без проекта.", "The project's prompts stay in history without a project.",
+            "Промпти проєкту залишаться в історії без проєкту."), label("Удалить", "Delete", "Видалити")) {
+        changeArchive { archive ->
+            archive.copy(projects = archive.projects.filterNot { it.id == project.id },
+                prompts = archive.prompts.map { if (it.projectId == project.id) it.copy(projectId = "") else it })
+        }
+        if (ui.value.projectId == project.id) changeDrafts { it.copy(projectId = "", interview = null) }
+        status("deleted")
+    }
+
     fun masterTemplate(text: String) {
         changeArchive { it.copy(templates = it.templates + Template(title = titleOf(text).ifBlank { "Master prompt" }, body = text)) }
         status("template_added")
@@ -407,6 +492,35 @@ class DesktopModel(
             }
         }
     }
+    // First run: language, then an OpenRouter key or work without AI, then the first prompt.
+    fun connectOpenRouter(key: String) {
+        if (ui.value.loadingModels) return
+        scope.launch {
+            state.update { it.copy(loadingModels = true) }
+            safely {
+                val profile = ui.value.archive.settings.providers.firstOrNull { it.openRouter } ?: ProviderProfile()
+                withContext(io) { keys.put(profile, key.trim()) }
+                configure { settings -> settings.copy(activeProvider = profile.id, providers = settings.providers.filterNot { it.id == profile.id } + profile) }
+                refreshKey()
+                val api = providerFactory(profile, withContext(io) { keys.get(profile) })
+                api.check()
+                val models = api.models()
+                val chosen = models.firstOrNull { it.id == profile.model } ?: freeDefault(models) ?: error("model_missing")
+                chooseModel(null, chosen)
+                state.update { it.copy(catalog = models, catalogEndpoint = connection(profile), catalogTime = System.currentTimeMillis()) }
+                status("connection_ok")
+            }
+            state.update { it.copy(loadingModels = false) }
+        }
+    }
+    fun finishOnboarding(firstPrompt: String?) {
+        configure { it.copy(onboarded = true) }
+        if (firstPrompt.isNullOrBlank()) { show(Screen.HOME); return }
+        concept(firstPrompt.trim())
+        show(Screen.STUDIO)
+        if (ui.value.hasKey && ui.value.catalog.isNotEmpty()) prepare(false) else status("onboarding_done")
+    }
+
     private suspend fun refreshKey() {
         val profile = ui.value.archive.settings.provider
         val exists = withContext(io) { runCatching { keys.get(profile) != null }.getOrDefault(false) }
@@ -494,6 +608,7 @@ class DesktopModel(
         scope.launch {
             safely {
                 withContext(io) { keys.clear(); store.erase() }
+                repo.erase()
                 state.value = DesktopState(ready = true, status = "deleted")
             }
         }
