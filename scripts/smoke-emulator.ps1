@@ -336,7 +336,7 @@ try {
     }
     if ($PreviousPromptTitle) {
         Open-Library 'История'
-        Get-Node $PreviousPromptTitle 3 | Out-Null
+        Get-Node $PreviousPromptTitle 10 | Out-Null
         Tap-Text 'Студия'
         Write-Output "Prompt from the prior APK survived upgrade ($PreviousPromptTitle)."
     }

@@ -1,5 +1,32 @@
 # Отчёт о проверке PromptForge AI
 
+## Версия 1.7.1 · исправление прокрутки истории · 2026-12-14
+
+| Файл | Размер | SHA-256 |
+| --- | --- | --- |
+| [PromptForge-AI-v1.7.1.apk](dist/PromptForge-AI-v1.7.1.apk) | 13 192 392 байт | `A0E7CAF794EB011C0019C4F7339E335D6986B8E02F25E55882F3D3921378295C` |
+| [PromptForge-AI-Windows-v1.7.1.msi](dist/PromptForge-AI-Windows-v1.7.1.msi) | 78 393 896 байт | `A2C2DDDF77206E01DE709BFBC64101BFD3348B8B5ACE47E8BE206480476E1477` |
+| [PromptForge-AI-Windows-v1.7.1.zip](dist/PromptForge-AI-Windows-v1.7.1.zip) | 77 317 703 байт | `D87B9457751F55E57995211898BE48F648C842D4E93305C2F7A4B1C3B5BF3F92` |
+
+APK: versionCode 11, versionName 1.7.1, отладочная подпись `CN=Android Debug`, `apksigner verify` пройден. MSI сохраняет прежний `upgradeUuid` и обновляет 1.7.0. Код и ресурсы APK совпадают со сборкой 1.7.0 из `dist/` от 03:45, отличается только манифест (номер версии); APK меньше, потому что собран без промежутков инкрементальной упаковки.
+
+| Проверка | Результат |
+| --- | --- |
+| `.\gradlew.bat testDebugUnitTest lintDebug exportDebugApk :desktop:test` | Android 127 тестов, Windows 113 тестов, без падений; lint 0 ошибок, 15 предупреждений |
+| `.\gradlew.bat :desktop:exportWindowsZip :desktop:exportWindowsMsi` | Успешно |
+| `.\gradlew.bat connectedDebugAndroidTest` на `PromptForge_API35` | 11 из 11 |
+
+**Прогон на эмуляторе при подготовке 1.7.x** (сборка 1.7.0 из рабочей копии):
+
+| Проверка | Результат |
+| --- | --- |
+| Smoke 1.6.0 → `adb install -r` 1.7.0 → `.\scripts\smoke-emulator.ps1 -PreviousPromptTitle ForgeSmoke1797212750` | Запись 1.6.0 сохранилась; главная, студия с автоподбором и «Сменить», библиотека, инструменты, редактор, мастер, «Программа с нуля», помощник без ключа, ошибка GitHub без сети и «Экспертный вид» прошли. Строк сбоев в logcat: 0 |
+| `.\gradlew.bat testDebugUnitTest :desktop:test` | Один раз упал старый `DesktopTest.appBuilderDraftSurvivesARestartAndSavesPhasesAsAProject` по таймауту; три повторных прогона подряд прошли |
+
+**Найдено эмулятором и исправлено:** падение при запуске на Android — ICU не принимает встроенный флаг регулярных выражений `U` (добавлены `PortabilityTest` и инструментальный тест); в окне «Сменить» режимы ниже «Улучшения» были недоступны на телефоне; после «Дублировать» копия оказывалась над видимой частью истории (исправлено в 1.7.1).
+
+**Не проверено:** smoke-сценарий обновления 1.7.0 → 1.7.1, чтение репозиториев GitHub по сети, качество промптов на живых моделях (расход 0 USD), экраны Windows вручную.
+
 ## Версия 1.7.0 · «Задача в репозитории», упрощённый интерфейс · 2026-12-14
 
 | Файл | Размер | SHA-256 |

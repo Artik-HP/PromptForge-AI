@@ -4,6 +4,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
@@ -38,7 +39,17 @@ fun HistoryScreen(ui: UiState, model: StudioViewModel) {
                 (project.isBlank() || it.projectId == project) && (category.isBlank() || it.category == category)
         }
     }
-    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    // A keyed list keeps its current item in place, so a new record (a duplicate, a fresh save) would land
+    // above the screen. When the newest result changes, bring it into view: it sits after the heading and filters.
+    val list = rememberLazyListState()
+    val newest = results.firstOrNull()?.id
+    var shownNewest by remember { mutableStateOf(newest) }
+    LaunchedEffect(newest) {
+        // Not on the first load, only when a record appears while the list is already on screen.
+        if (newest != null && shownNewest != null && newest != shownNewest) list.animateScrollToItem(2)
+        shownNewest = newest
+    }
+    LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = PaddingValues(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         item { Heading(Screen.HISTORY.title.local(), l("Сохранённые промпты и редакции", "Saved prompts and revisions", "Збережені промпти й редакції")) }
         item {
             Panel {
