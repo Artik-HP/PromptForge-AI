@@ -3,12 +3,8 @@ package app.promptforge.studio
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Intent
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -33,7 +29,7 @@ fun EditorScreen(ui: UiState, model: StudioViewModel, import: () -> Unit, export
     val draft = ui.draft
     val clipboard = LocalContext.current.getSystemService(ClipboardManager::class.java)
     Page {
-        Heading(Screen.EDITOR.title.local(), l("Редактирование, проверка и экспорт промпта", "Edit, validate and export your prompt", "Редагування, перевірка й експорт промпту"))
+        Heading(Screen.EDITOR.title.local(), l("Проверьте промпт и скопируйте его в свою нейросеть.", "Check the prompt and copy it into your AI.", "Перевірте промпт і скопіюйте його у свою нейромережу."))
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             OutlinedButton(onClick = model::newPrompt, enabled = !ui.busy) { Text(l("Новый промпт", "New prompt", "Новий промпт")) }
             OutlinedButton(onClick = import, enabled = !ui.busy) { Text(l("Импорт файла", "Import file", "Імпорт файлу")) }
@@ -46,18 +42,11 @@ fun EditorScreen(ui: UiState, model: StudioViewModel, import: () -> Unit, export
         var revisions by remember { mutableStateOf(false) }
         var pendingRevision by remember { mutableStateOf<Revision?>(null) }
         var exportDialog by remember { mutableStateOf(false) }
-        var templateDialog by remember { mutableStateOf(false) }
+        var templateBody by remember { mutableStateOf<String?>(null) }
         var discard by remember { mutableStateOf(false) }
-        var checking by remember { mutableStateOf(false) }
         var variantDialog by remember { mutableStateOf(false) }
-        var filling by remember { mutableStateOf<TemplateFill?>(null) }
         val context = LocalContext.current
-        val variables = remember(text.text) { runCatching { templateVariables(text.text) }.getOrDefault(emptyList()) }
-        val variants = remember(base.mode, format, text.text) {
-            if (base.mode != Mode.VARIANTS) emptyList()
-            else splitVariants(runCatching { PromptFiles.export(base.copy(body = text.text, format = format), Format.TEXT) }
-                .getOrDefault(text.text)).takeIf { it.size > 1 }.orEmpty()
-        }
+        val variants = remember(base.mode, format, text.text) { variantsOf(base, text.text, format) }
         val dirty = ui.recoverEditor() != null
         val savedRevisions = remember(base.revisions) { base.revisions.filter { it.body.isNotBlank() } }
         val current = base.copy(title = title, body = text.text, format = format, projectId = project)
@@ -97,112 +86,33 @@ fun EditorScreen(ui: UiState, model: StudioViewModel, import: () -> Unit, export
                     model.updateDraft { it.copy(projectId = next) }
                 }
             }
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                Button(onClick = {
-                    model.saveEditor(base, title, text.text, format, project)
-                }, enabled = !ui.busy && title.isNotBlank() && text.text.isNotBlank()) { Text(l("Сохранить", "Save", "Зберегти")) }
-                OutlinedButton(onClick = {
-                    clipboard?.setPrimaryClip(ClipData.newPlainText("PromptForge", text.text))
+            val selection = text.selection
+            if (!selection.collapsed) OutlinedButton(onClick = { model.prepare(false, current, selection.min until selection.max) }, enabled = !ui.busy) {
+                Text(l("Улучшить выделение с AI", "Improve selection with AI", "Поліпшити виділене з AI"))
+            }
+            EditorTools(base, title, text.text, format, !ui.busy, base.generationOptions?.target ?: ui.options.target,
+                save = { model.saveEditor(base, title, text.text, format, project) },
+                copy = { value ->
+                    clipboard?.setPrimaryClip(ClipData.newPlainText("PromptForge", value))
                     model.status("copied")
-                }, enabled = text.text.isNotBlank()) { Text(l("Копировать", "Copy", "Копіювати")) }
-                OutlinedButton(onClick = {
+                },
+                change = { value -> model.updateDraft { it.copy(text = TextFieldValue(value)) } },
+                addTemplate = { templateBody = it },
+                extra = listOf(MenuEntry(label("Поделиться", "Share", "Поділитися"),
+                    label("Отправить текст в другое приложение.", "Send the text to another app.", "Надіслати текст в інший застосунок."), text.text.isNotBlank()) {
                     if (text.text.length > MAX_SHARE) model.status("share_limit")
                     else context.startActivity(Intent.createChooser(
                         Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, text.text), null))
-                }, enabled = text.text.isNotBlank()) { Text(l("Поделиться", "Share", "Поділитися")) }
-                if (variables.isNotEmpty()) OutlinedButton(onClick = {
-                    filling = TemplateFill(Template(id = base.id, title = title, body = text.text), variables)
-                }) { Text(l("Заполнить и копировать", "Fill and copy", "Заповнити й копіювати")) }
-                OutlinedButton(onClick = { checking = true }, enabled = text.text.isNotBlank()) {
-                    Text(l("Проверить без AI", "Check without AI", "Перевірити без AI"))
-                }
-                if (variants.isNotEmpty()) OutlinedButton(onClick = { variantDialog = true }, enabled = !ui.busy) {
-                    Text(l("Открыть вариант", "Open a variant", "Відкрити варіант") + " (${variants.size})")
-                }
-                OutlinedButton(onClick = { exportDialog = true }, enabled = text.text.isNotBlank()) { Text(l("Экспорт", "Export", "Експорт")) }
-                OutlinedButton(onClick = { templateDialog = true }, enabled = !ui.busy && text.text.isNotBlank()) {
-                    Text(l("Сохранить как шаблон", "Save as template", "Зберегти як шаблон"))
-                }
-            }
+                }) + editorEntries(current, ui.archive.prompts.any { it.id == base.id }, savedRevisions.size, variants.size, !ui.busy,
+                    export = { exportDialog = true }, refine = { model.openInStudio(current, original = false) },
+                    regenerate = { model.openInStudio(current, original = true) }, compare = { model.show(Screen.COMPARE) },
+                    history = { revisions = true }, openVariant = { variantDialog = true }, favorite = { model.favorite(base) }))
         }
-        Panel {
-            Section(l("Работа с версиями", "Versions and editing", "Робота з версіями"),
-                l("Выделите текст, чтобы улучшить только этот фрагмент через выбранного провайдера. Сохранение новой редакции добавляет предыдущий текст в версии.",
-                    "Select text to improve only that fragment through the current provider. Saving an edit retains the previous text as a revision.",
-                    "Виділіть текст, щоб поліпшити лише цей уривок через вибраного провайдера. Збереження редакції додає попередній текст до версій."))
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                val selection = text.selection
-                OutlinedButton(onClick = {
-                    model.prepare(false, current, selection.min until selection.max)
-                }, enabled = !ui.busy && !selection.collapsed) { Text(l("Улучшить выделение", "Improve selection", "Поліпшити виділене")) }
-                OutlinedButton(onClick = { model.openInStudio(current, original = false) },
-                    enabled = !ui.busy && text.text.isNotBlank()) {
-                    Text(l("Доработать в студии", "Refine in studio", "Доопрацювати у студії"))
-                }
-                if (base.original.isNotBlank()) {
-                    OutlinedButton(onClick = { model.openInStudio(current, original = true) }, enabled = !ui.busy) {
-                        Text(l("Повторить по исходнику", "Regenerate from original", "Повторити за оригіналом"))
-                    }
-                }
-                OutlinedButton(onClick = { model.show(Screen.COMPARE) }, enabled = text.text.isNotBlank()) {
-                    Text(l("Сравнить", "Compare", "Порівняти"))
-                }
-                OutlinedButton(onClick = { revisions = true }, enabled = savedRevisions.isNotEmpty() && !ui.busy) {
-                    Text(l("Версии", "Revisions", "Версії") + " (${savedRevisions.size})")
-                }
-                if (ui.archive.prompts.any { it.id == base.id }) {
-                    OutlinedButton(onClick = { model.favorite(base) }, enabled = !ui.busy) {
-                        Text(if (base.favorite) l("Убрать из избранного", "Remove favorite", "Вилучити з обраного")
-                            else l("В избранное", "Favorite", "До обраного"))
-                    }
-                }
-            }
-        }
+        ResultCard(base.copy(body = text.text))
         if (ui.busy) RunProgress(ui)
-        filling?.let { fill ->
-            TemplateValuesDialog(fill, { filling = null }, { values ->
-                runCatching { fillTemplate(fill.template.body, values) }.onSuccess {
-                    clipboard?.setPrimaryClip(ClipData.newPlainText("PromptForge", it))
-                    model.status("copied")
-                }.onFailure { model.status("text_limit") }
-                filling = null
-            }, l("Копировать результат", "Copy result", "Копіювати результат"))
+        if (variantDialog) VariantsDialog(variants, { variantDialog = false }) { value, number ->
+            variantDialog = false; model.openVariant(base, value, number)
         }
-        if (checking) {
-            val score = remember(text.text) { scorePrompt(text.text) }
-            val hints = score.hints
-            val tidy = remember(text.text, format) { tidyPrompt(text.text, format) }
-            AlertDialog(onDismissRequest = { checking = false },
-                title = { Text(l("Локальная проверка", "Local check", "Локальна перевірка")) },
-                text = {
-                    Column(Modifier.heightIn(max = 400.dp).verticalScroll(rememberScrollState()),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        ScoreSummary(score)
-                        if (hints.isEmpty()) Text(l("Явных пробелов не найдено.", "No obvious gaps found.", "Явних прогалин не знайдено."))
-                        hints.forEach { Text("• " + it.title.local()) }
-                        if (tidy != text.text) Text(l("Можно убрать повторы и пустые строки", "Repeats and blank lines can be removed",
-                            "Можна прибрати повтори й порожні рядки") + " · ~${tokenEstimate(text.text)} → ~${tokenEstimate(tidy)}")
-                    }
-                },
-                confirmButton = {
-                    if (tidy != text.text) TextButton(onClick = {
-                        model.updateDraft { it.copy(text = TextFieldValue(tidy)) }
-                        checking = false
-                    }, enabled = !ui.busy) { Text(l("Убрать лишнее", "Tidy up", "Прибрати зайве")) }
-                },
-                dismissButton = { TextButton(onClick = { checking = false }) { Text(l("Закрыть", "Close", "Закрити")) } })
-        }
-        if (variantDialog) AlertDialog(onDismissRequest = { variantDialog = false },
-            title = { Text(l("Выберите вариант", "Choose a variant", "Виберіть варіант")) },
-            text = {
-                androidx.compose.foundation.lazy.LazyColumn(Modifier.heightIn(max = 450.dp)) {
-                    items(variants.size) { index ->
-                        ListItem(headlineContent = { Text("${index + 1} · ~${tokenEstimate(variants[index])} " + l("ток.", "tokens", "ток.")) },
-                            supportingContent = { Text(variants[index].take(150), maxLines = 3) },
-                            modifier = Modifier.clickable { variantDialog = false; model.openVariant(base, variants[index], index + 1) })
-                    }
-                }
-            }, confirmButton = { TextButton(onClick = { variantDialog = false }) { Text(l("Закрыть", "Close", "Закрити")) } })
         if (discard) Confirm(l("Сбросить правки?", "Discard edits?", "Скинути правки?"),
             l("Редактор вернётся к исходному состоянию открытого промпта.", "The editor will return to the opened prompt.", "Редактор повернеться до початкового стану відкритого промпту."),
             l("Сбросить", "Discard", "Скинути"), { discard = false }) {
@@ -217,60 +127,22 @@ fun EditorScreen(ui: UiState, model: StudioViewModel, import: () -> Unit, export
                 pendingRevision = null
             }
         }
-        if (templateDialog) {
+        templateBody?.let { value ->
             var name by remember { mutableStateOf(title.trim()) }
             EditDialog(l("Шаблон из редактора", "Template from editor", "Шаблон із редактора"),
-                { templateDialog = false }, name.isNotBlank(), {
-                    model.addEditorTemplate(name, current)
-                    templateDialog = false
+                { templateBody = null }, name.isNotBlank(), {
+                    model.addEditorTemplate(name, current.copy(body = value))
+                    templateBody = null
                 }) {
                 Field(name, { name = it }, l("Название шаблона", "Template name", "Назва шаблону"), limit = 120)
             }
         }
-        if (base.notes.isNotEmpty()) Panel {
-            Section(l("Итоги этапов", "Stage summaries", "Підсумки етапів"))
-            base.notes.forEach { note ->
-                Text(note.stage.title.local(), fontWeight = FontWeight.SemiBold)
-                SelectionContainer { Text(note.summary, style = MaterialTheme.typography.bodyMedium) }
-            }
+        if (revisions) RevisionsDialog(savedRevisions, { revisions = false }) { revision ->
+            if (dirty) pendingRevision = revision
+            else model.updateDraft { it.copy(text = TextFieldValue(revision.body), format = revision.format ?: it.format) }
+            revisions = false
         }
-        base.savingsFor(text.text)?.let { savings ->
-            Panel {
-                val related = l("Оценка для результата оптимизации", "Estimated optimization result", "Оцінка результату оптимізації")
-                Text(when {
-                    savings > 0 -> "$related · " + l("на ~$savings ток. меньше", "~$savings fewer tokens", "на ~$savings ток. менше")
-                    savings < 0 -> "$related · " + l("на ~${-savings.toLong()} ток. больше", "~${-savings.toLong()} more tokens", "на ~${-savings.toLong()} ток. більше")
-                    else -> "$related · " + l("размер примерно одинаковый", "about the same size", "приблизно той самий розмір")
-                })
-            }
-        }
-        if (revisions) AlertDialog(onDismissRequest = { revisions = false }, title = { Text(l("Предыдущие редакции", "Previous revisions", "Попередні редакції")) },
-            text = {
-                androidx.compose.foundation.lazy.LazyColumn(Modifier.heightIn(max = 450.dp)) {
-                    items(savedRevisions.size) { index ->
-                        val revision = savedRevisions[index]
-                        ListItem(headlineContent = { Text(displayTime(revision.time)) },
-                            supportingContent = { Text(revision.body.take(150), maxLines = 3) },
-                            trailingContent = {
-                                TextButton(onClick = {
-                                    if (dirty) pendingRevision = revision
-                                    else model.updateDraft { it.copy(text = TextFieldValue(revision.body), format = revision.format ?: it.format) }
-                                    revisions = false
-                                }) {
-                                    Text(l("В редактор", "Load", "До редактора"))
-                                }
-                            })
-                    }
-                }
-            }, confirmButton = { TextButton(onClick = { revisions = false }) { Text(l("Закрыть", "Close", "Закрити")) } })
-        if (exportDialog) AlertDialog(onDismissRequest = { exportDialog = false }, title = { Text(l("Формат файла", "File format", "Формат файлу")) },
-            text = {
-                Column {
-                    listOf(Format.TEXT, Format.MARKDOWN, Format.JSON, Format.YAML, Format.XML).forEach { item ->
-                        TextButton(onClick = { exportDialog = false; model.exportPrompt(current, item, export) }) { Text(item.name) }
-                    }
-                }
-            }, confirmButton = { TextButton(onClick = { exportDialog = false }) { Text(l("Отмена", "Cancel", "Скасувати")) } })
+        if (exportDialog) ExportDialog({ exportDialog = false }) { item -> model.exportPrompt(current, item, export) }
     }
 }
 
@@ -292,9 +164,3 @@ private class MarkdownColor(private val primary: Color, private val accent: Colo
         return TransformedText(styled.toAnnotatedString(), OffsetMapping.Identity)
     }
 }
-
-@Composable
-fun displayTime(time: Long): String = java.text.DateFormat.getDateTimeInstance(
-    java.text.DateFormat.MEDIUM, java.text.DateFormat.SHORT,
-    java.util.Locale.forLanguageTag(LocalLanguage.current.name.lowercase())
-).format(java.util.Date(time))

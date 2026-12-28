@@ -22,7 +22,7 @@ fun RepoContent(
     state: RepoState,
     work: RepoWorkbench,
     projects: List<Project>,
-    build: (String) -> Unit,
+    build: (String, RepoAttachment) -> Unit,
     improve: (String, RepoAttachment) -> Unit,
     link: (projectId: String, map: RepoMap) -> Unit
 ) {
@@ -35,7 +35,7 @@ fun RepoContent(
         Heading(Screen.REPO.title.local(), l(
             "Приложение читает репозиторий GitHub, составляет его карту на устройстве и собирает промпт для агента. Код никуда не уходит, пока вы сами не нажмёте «Улучшить с AI».",
             "The app reads a GitHub repository, maps it on this device and builds a prompt for an agent. No code leaves the device until you press Improve with AI.",
-            "Застосунок читає репозиторій GitHub, складає його карту на пристрої та збирає промпт для агента. Код нікуди не йде, доки ви самі не натиснете «Поліпшити з AI»."))
+            "Застосунок читає репозиторій GitHub, складає його карту на пристрої та збирає промпт для агента. Код нікуди не йде, доки ви самі не натиснете «Поліпшити з AI»."), help = HelpTopic.REPO)
         Panel {
             Section(l("Репозиторий", "Repository", "Репозиторій"),
                 l("Подойдёт owner/repo, ссылка на репозиторий, ветку (/tree/…) или коммит (/commit/…). Публичный репозиторий читается без токена.",
@@ -115,14 +115,13 @@ fun RepoContent(
                     Text(l("Сделать карту контекстом проекта", "Use the map as project context", "Зробити карту контекстом проєкту"))
                 }
             }
+            fun attachment() = repoDisclosure(map, draft).let { RepoAttachment(it.slug, it.private, it.files, it.tokens) }
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                Button(onClick = { build(buildRepoTaskPrompt(map, draft, language)) }, modifier = Modifier.weight(1f)) {
+                Button(onClick = { build(buildRepoTaskPrompt(map, draft, language), attachment()) }, modifier = Modifier.weight(1f)) {
                     Text(l("Собрать без AI", "Build without AI", "Зібрати без AI"))
                 }
                 OutlinedButton(onClick = {
-                    val disclosure = repoDisclosure(map, draft)
-                    improve(buildRepoTaskPrompt(map, draft, language),
-                        RepoAttachment(disclosure.slug, disclosure.private, disclosure.files, disclosure.tokens))
+                    improve(buildRepoTaskPrompt(map, draft, language), attachment())
                 }, modifier = Modifier.weight(1f)) { Text(l("Улучшить с AI", "Improve with AI", "Поліпшити з AI")) }
             }
         }

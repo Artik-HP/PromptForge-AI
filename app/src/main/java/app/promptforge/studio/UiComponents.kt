@@ -44,18 +44,21 @@ fun Panel(content: @Composable ColumnScope.() -> Unit) {
 }
 
 @Composable
-fun Heading(title: String, note: String? = null) {
+fun Heading(title: String, note: String? = null, help: HelpTopic? = null) {
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        Text(title, style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.SemiBold)
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(title, Modifier.weight(1f, fill = false), style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.SemiBold)
+            if (help != null) TopicHelp(help)
+        }
         if (note != null) Text(note, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
     }
 }
 
 @Composable
-fun Section(title: String, explanation: String? = null) {
+fun Section(title: String, explanation: String? = null, help: HelpTopic? = null) {
     Row(verticalAlignment = Alignment.CenterVertically) {
         Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
-        if (explanation != null) HelpButton(title, explanation)
+        if (help != null) TopicHelp(help) else if (explanation != null) HelpButton(title, explanation)
     }
 }
 
@@ -73,19 +76,29 @@ fun HelpButton(title: String, explanation: String) {
 fun Field(
     value: String, onChange: (String) -> Unit, title: String, modifier: Modifier = Modifier,
     lines: Int = 1, maxLines: Int = if (lines == 1) 1 else 10, limit: Int = MAX_TEXT,
-    type: KeyboardType = KeyboardType.Text, enabled: Boolean = true
+    type: KeyboardType = KeyboardType.Text, enabled: Boolean = true, help: HelpTopic? = null
 ) {
-    OutlinedTextField(value, { if (it.length <= limit) onChange(it) }, modifier.fillMaxWidth(),
+    // A value that is already too long can still be shortened step by step.
+    val change = { next: String -> if (next.length <= limit || next.length < value.length) onChange(next) }
+    OutlinedTextField(value, change, modifier.fillMaxWidth(),
         label = { Text(title) }, minLines = lines, maxLines = maxLines, enabled = enabled, singleLine = maxLines == 1,
+        trailingIcon = help?.let { topic -> { TopicHelp(topic, insert = if (enabled && value.isBlank()) change else null) } },
         keyboardOptions = KeyboardOptions(keyboardType = type), shape = RoundedCornerShape(14.dp))
 }
 
 @Composable
 fun <T> Choice(
     title: String, current: String, items: List<T>, itemLabel: (T) -> String, modifier: Modifier = Modifier,
-    enabled: Boolean = true, itemNote: ((T) -> String)? = null, select: (T) -> Unit
+    enabled: Boolean = true, itemNote: ((T) -> String)? = null, help: HelpTopic? = null, select: (T) -> Unit
 ) {
     var open by remember { mutableStateOf(false) }
+    if (help != null) {
+        Row(modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Choice(title, current, items, itemLabel, Modifier.weight(1f), enabled, itemNote, null, select)
+            TopicHelp(help)
+        }
+        return
+    }
     OutlinedButton(onClick = { open = true }, modifier = modifier.fillMaxWidth().heightIn(min = 54.dp),
         enabled = enabled, shape = RoundedCornerShape(14.dp), contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)) {
         Column(Modifier.weight(1f)) {
@@ -113,9 +126,10 @@ fun <T> Choice(
 }
 
 @Composable
-fun Toggle(text: String, checked: Boolean, enabled: Boolean = true, change: (Boolean) -> Unit) {
-    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+fun Toggle(text: String, checked: Boolean, enabled: Boolean = true, help: HelpTopic? = null, change: (Boolean) -> Unit) {
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         Text(text, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+        if (help != null) TopicHelp(help)
         Switch(checked, change, enabled = enabled)
     }
 }

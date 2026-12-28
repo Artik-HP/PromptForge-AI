@@ -11,7 +11,13 @@ fun splitVariants(text: String): List<String> = text.split(variantSeparator).map
 /** A record title from the first meaningful line, without Markdown heading marks. */
 fun titleOf(text: String): String =
     text.lineSequence().map { it.trim().trimStart('#').trim() }.firstOrNull { it.isNotEmpty() && !it.startsWith("```") }
-        ?.take(72).orEmpty()
+        ?.let(::shortTitle).orEmpty()
+
+/** Cuts a long line between words, so a title never ends with half a word or a comma. */
+private fun shortTitle(line: String): String {
+    val cut = if (line.length <= 72) line else line.take(73).substringBeforeLast(' ', line.take(72))
+    return cut.trimEnd(' ', ',', ';', ':', '-', '–', '—').ifEmpty { line.take(72) }
+}
 
 /** Text received from another app, or null when there is nothing usable. */
 fun sharedText(raw: CharSequence?): String? {

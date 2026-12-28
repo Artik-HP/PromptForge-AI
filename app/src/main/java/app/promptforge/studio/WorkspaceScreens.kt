@@ -125,7 +125,7 @@ fun LibraryScreen(ui: UiState, model: StudioViewModel) {
             (query.isBlank() || it.title.contains(query, true) || it.body.contains(query, true))
     }
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        item { Heading(Screen.LIBRARY.title.local(), l("Готовые заготовки по категориям", "Starting points for different tasks", "Готові заготовки за категоріями")) }
+        item { Heading(Screen.LIBRARY.title.local(), l("Готовые заготовки по категориям", "Starting points for different tasks", "Готові заготовки за категоріями"), help = HelpTopic.TEMPLATE) }
         item {
             Panel {
                 Field(query, { query = it }, l("Поиск шаблонов", "Search templates", "Пошук шаблонів"))
@@ -179,39 +179,6 @@ fun LibraryScreen(ui: UiState, model: StudioViewModel) {
 }
 
 @Composable
-fun TemplateValuesDialog(
-    fill: TemplateFill, dismiss: () -> Unit, apply: (Map<String, String>) -> Unit,
-    action: String = l("Подставить в студию", "Apply to studio", "Підставити в студію")
-) {
-    var values by androidx.compose.runtime.saveable.rememberSaveable(fill.template.id) {
-        mutableStateOf<List<String>>(ArrayList(List(fill.variables.size) { "" }))
-    }
-    val replacements = fill.variables.zip(values).toMap()
-    val complete = values.all { it.isNotBlank() }
-    val fits = remember(fill.template.body, values) { !complete || runCatching { fillTemplate(fill.template.body, replacements) }.isSuccess }
-    AlertDialog(onDismissRequest = dismiss, properties = DialogProperties(dismissOnClickOutside = false),
-        title = { Text(l("Переменные шаблона", "Template variables", "Змінні шаблону")) },
-        text = {
-            Column(Modifier.heightIn(max = 460.dp).verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(fill.template.title)
-                fill.variables.forEachIndexed { index, name ->
-                    Field(values[index], { next -> values = ArrayList(values).apply { this[index] = next } },
-                        name, lines = 2, limit = MAX_TEMPLATE_VALUE)
-                }
-                if (!fits) Text(l("Подставленный текст слишком длинный.", "The filled template is too long.", "Підставлений текст задовгий."),
-                    color = MaterialTheme.colorScheme.error)
-            }
-        },
-        confirmButton = {
-            TextButton(onClick = { apply(replacements) }, enabled = complete && fits) {
-                Text(action)
-            }
-        },
-        dismissButton = { TextButton(onClick = dismiss) { Text(l("Отмена", "Cancel", "Скасувати")) } })
-}
-
-@Composable
 fun EditDialog(title: String, dismiss: () -> Unit, enabled: Boolean, save: () -> Unit,
                content: @Composable ColumnScope.() -> Unit) {
     // An accidental tap outside must not throw away typed text.
@@ -231,7 +198,7 @@ fun ProjectsScreen(ui: UiState, model: StudioViewModel) {
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         item {
             Heading(Screen.PROJECTS.title.local(),
-                l("Промпты, контекст и инструкции для одной задачи", "Group prompts, context and instructions by task", "Промпти, контекст та інструкції для одного завдання"))
+                l("Промпты, контекст и инструкции для одной задачи", "Group prompts, context and instructions by task", "Промпти, контекст та інструкції для одного завдання"), help = HelpTopic.PROJECT)
             Spacer(Modifier.height(12.dp))
             Button(onClick = { editing = Project(title = "") }) { Text(l("Новый проект", "New project", "Новий проєкт")) }
         }
@@ -266,68 +233,6 @@ fun ProjectsScreen(ui: UiState, model: StudioViewModel) {
         Confirm(l("Удалить проект?", "Delete project?", "Видалити проєкт?"),
             l("Промпты проекта останутся в общей истории.", "The project's prompts will remain in history.", "Промпти проєкту залишаться в загальній історії."),
             l("Удалить", "Delete", "Видалити"), { deleting = null }) { model.delete("project", project.id); deleting = null }
-    }
-}
-
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-fun CompareScreen(ui: UiState, model: StudioViewModel) {
-    val draft = ui.draft
-    // Always compare what the editor holds now, not a copy taken when the screen was first opened.
-    val prompt = ui.editor?.let { base ->
-        if (draft == null) base else base.copy(title = draft.title, body = draft.text.text, format = draft.format)
-    }
-    val after = prompt?.body.orEmpty()
-    val saved = ui.archive.prompts.firstOrNull { it.id == prompt?.id && it.body != after }
-    val sources = mutableListOf<Pair<String, String>>()
-    if (saved != null) sources += l("Сохранённый текст", "Saved text", "Збережений текст") to saved.body
-    val original = prompt?.original.orEmpty()
-    if (original.isNotBlank()) sources += l("Исходная идея", "Original idea", "Початкова ідея") to original
-    prompt?.revisions?.filter { it.body.isNotBlank() }?.forEachIndexed { index, revision ->
-        sources += l("Предыдущая версия", "Earlier version", "Попередня версія") + " ${index + 1} · ${displayTime(revision.time)}" to revision.body
-    }
-    if (sources.isEmpty()) sources += l("Пустой текст", "Empty text", "Порожній текст") to ""
-    var source by remember(prompt?.id, after) { mutableIntStateOf(0) }
-    val sourceIndex = source.coerceIn(sources.indices)
-    val before = sources[sourceIndex].second
-    val diff = remember(before, after) { comparePrompts(before, after) }
-    val statuses = mapOf(DiffType.ADDED to l("Добавлено", "Added", "Додано"),
-        DiffType.CHANGED to l("Изменено", "Changed", "Змінено"), DiffType.REMOVED to l("Удалено", "Removed", "Видалено"))
-    val names = listOf(l("Различия", "Diff", "Відмінності"), l("До", "Before", "До"), l("После", "After", "Після"))
-    var selected by remember(prompt?.id) { mutableIntStateOf(0) }
-    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        item {
-            Heading(Screen.COMPARE.title.local(), prompt?.title)
-            if (prompt != null) {
-                Choice(l("С чем сравнить", "Comparison baseline", "З чим порівняти"), sources[sourceIndex].first,
-                    sources.indices.toList(), { sources[it].first }) { source = it }
-                val estimate = remember(before, after) { "~${tokenEstimate(before)} → ~${tokenEstimate(after)}" }
-                Text(l("Оценка токенов", "Estimated tokens", "Оцінка токенів") + " · " + estimate,
-                    style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    names.forEachIndexed { index, name -> FilterChip(selected == index, { selected = index }, { Text(name) }) }
-                }
-            }
-        }
-        if (prompt == null) item {
-            Panel {
-                Text(l("Выберите промпт в истории или редакторе.", "Choose a prompt in history or the editor.", "Виберіть промпт в історії або редакторі."))
-                TextButton(onClick = { model.show(Screen.HISTORY) }) { Text(Screen.HISTORY.title.local()) }
-            }
-        } else if (selected == 0) {
-            items(diff) { line ->
-                val changed = line.type != DiffType.SAME
-                if (changed) Panel {
-                    Text(statuses.getValue(line.type), color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelMedium)
-                    SelectionContainer {
-                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            if (line.type != DiffType.ADDED) Text("− " + line.old, color = MaterialTheme.colorScheme.error)
-                            if (line.type != DiffType.REMOVED) Text("+ " + line.new, color = MaterialTheme.colorScheme.secondary)
-                        }
-                    }
-                } else SelectionContainer { Text(line.old, color = MaterialTheme.colorScheme.onSurfaceVariant) }
-            }
-        } else item { Panel { SelectionContainer { Text(if (selected == 1) before else after) } } }
     }
 }
 

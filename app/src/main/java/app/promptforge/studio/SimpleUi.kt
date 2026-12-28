@@ -178,7 +178,7 @@ fun ModePicker(current: Mode, dismiss: () -> Unit, auto: () -> Unit, pick: (Mode
                         FilterChip(selected = mode == current, onClick = { pick(mode) }, label = { Text(mode.title.local()) })
                     }
                 }
-                Text(modeHelp(), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(HelpTopic.MODE.how.local(), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         },
         confirmButton = { TextButton(onClick = auto) { Text(l("Подбирать автоматически", "Choose automatically", "Добирати автоматично")) } },
@@ -190,9 +190,9 @@ fun ExpertToggle(expert: Boolean, change: (Boolean) -> Unit) {
     Row(verticalAlignment = Alignment.CenterVertically) {
         Box(Modifier.weight(1f)) { Toggle(l("Экспертный вид", "Expert view", "Експертний вигляд"), expert, change = change) }
         HelpButton(l("Экспертный вид", "Expert view", "Експертний вигляд"), l(
-            "Студия сразу показывает все режимы и параметры. В обычном виде приложение подбирает режим само, а параметры спрятаны в «Дополнительно».",
-            "The studio shows every mode and option at once. In the normal view the app picks the mode itself and options sit under More options.",
-            "Студія одразу показує всі режими й параметри. У звичайному вигляді застосунок добирає режим сам, а параметри сховано в «Додатково»."))
+            "Студия сразу показывает все режимы и параметры. В обычном виде приложение подбирает режим само, а параметры свёрнуты в две группы.",
+            "The studio shows every mode and option at once. In the normal view the app picks the mode itself and options are folded into two groups.",
+            "Студія одразу показує всі режими й параметри. У звичайному вигляді застосунок добирає режим сам, а параметри згорнуто у дві групи."))
     }
 }
 
@@ -202,7 +202,6 @@ fun Onboarding(connected: Boolean, connecting: Boolean, setLanguage: (Language) 
     var step by remember { mutableIntStateOf(1) }
     var key by remember { mutableStateOf("") }
     var idea by remember { mutableStateOf("") }
-    var offline by remember { mutableStateOf(false) }
     LaunchedEffect(connected) { if (connected && step == 2) step = 3 }
     Page {
         Text(l("Шаг", "Step", "Крок") + " $step / 3", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
@@ -220,16 +219,17 @@ fun Onboarding(connected: Boolean, connecting: Boolean, setLanguage: (Language) 
                     "Потрібен ключ OpenRouter: зареєструйтеся на openrouter.ai, відкрийте Keys і створіть ключ. Застосунок сам вибере безплатну модель. Ключ зберігається зашифрованим лише на цьому пристрої."))
                 OutlinedTextField(key, { key = it.take(4096) }, Modifier.fillMaxWidth(), singleLine = true,
                     label = { Text(l("Ключ OpenRouter", "OpenRouter key", "Ключ OpenRouter")) },
+                    trailingIcon = { TopicHelp(HelpTopic.KEY) },
                     visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation())
                 Button(onClick = { connect(key) }, enabled = key.isNotBlank() && !connecting, modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)) {
                     if (connecting) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp) else Text(l("Подключить", "Connect", "Підключити"))
                 }
-                TextButton(onClick = { offline = true; step = 3 }, modifier = Modifier.fillMaxWidth()) {
+                TextButton(onClick = { step = 3 }, modifier = Modifier.fillMaxWidth()) {
                     Text(l("Работать без AI", "Work without AI", "Працювати без AI"))
                 }
-                Text(l("Без AI доступны редактор, шаблоны, конструкторы и «Задача в репозитории». Ключ можно добавить позже в настройках.",
-                    "Without AI you still have the editor, templates, builders and Repository task. You can add a key later in Settings.",
-                    "Без AI доступні редактор, шаблони, конструктори й «Завдання в репозиторії». Ключ можна додати пізніше в налаштуваннях."),
+                Text(l("Без AI приложение само собирает промпты, проверяет их и работает с шаблонами. Ключ можно добавить позже в настройках.",
+                    "Without AI the app still builds and checks prompts and works with templates. You can add a key later in Settings.",
+                    "Без AI застосунок сам складає промпти, перевіряє їх і працює з шаблонами. Ключ можна додати пізніше в налаштуваннях."),
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             else -> {
@@ -238,9 +238,10 @@ fun Onboarding(connected: Boolean, connecting: Boolean, setLanguage: (Language) 
                     "Describe the task in your own words — the app chooses the rest.",
                     "Опишіть завдання своїми словами — решту застосунок добере сам."))
                 Field(idea, { idea = it }, l("Например: письмо клиенту об изменении сроков", "For example: an email to a client about a new deadline",
-                    "Наприклад: лист клієнтові про зміну термінів"), lines = 3, maxLines = 8, limit = MAX_TEXT)
+                    "Наприклад: лист клієнтові про зміну термінів"), lines = 3, maxLines = 8, limit = MAX_TEXT, help = HelpTopic.TASK)
+                if (idea.isBlank()) IdeaChips(true) { idea = it }
                 Button(onClick = { finish(idea) }, enabled = idea.isNotBlank(), modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)) {
-                    Text(if (offline) l("Открыть в студии", "Open in the studio", "Відкрити в студії") else l("Создать промпт", "Create prompt", "Створити промпт"))
+                    Text(l("Создать промпт", "Create prompt", "Створити промпт"))
                 }
                 TextButton(onClick = { finish(null) }, modifier = Modifier.fillMaxWidth()) { Text(l("Пропустить", "Skip", "Пропустити")) }
             }
@@ -253,10 +254,7 @@ fun Onboarding(connected: Boolean, connecting: Boolean, setLanguage: (Language) 
 @Composable
 fun InterviewPanel(interview: Interview, enabled: Boolean, answer: (String, String) -> Unit) {
     Panel {
-        Section(l("Уточняющие вопросы", "Clarifying questions", "Уточнювальні питання"),
-            l("Ответьте только на то, что знаете. Пустой ответ заменит вариант по умолчанию.",
-                "Answer only what you know. An empty answer uses the default option.",
-                "Відповідайте лише на те, що знаєте. Порожня відповідь використає варіант за замовчуванням."))
+        Section(l("Уточняющие вопросы", "Clarifying questions", "Уточнювальні питання"), help = HelpTopic.QUESTIONS)
         interview.questions.forEach { question ->
             val current = interview.answers.firstOrNull { it.first == question }?.second.orEmpty()
             val options = interview.choices[question].orEmpty()

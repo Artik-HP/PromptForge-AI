@@ -25,7 +25,7 @@ fun MasterScreen(ui: UiState, model: StudioViewModel) {
         Heading(Screen.MASTER.title.local(), l(
             "Мастер-промпт — многоразовая инструкция для повторяющихся задач. Мета-промпт — инструкция, по которой нейросеть сама пишет промпты. Оба собираются на устройстве без AI и без расходов.",
             "A master prompt is a reusable instruction for recurring tasks. A meta prompt makes an AI model write prompts itself. Both are built on the device, no AI and no cost.",
-            "Майстер-промпт — багаторазова інструкція для повторюваних завдань. Мета-промпт — інструкція, за якою нейромережа сама пише промпти. Обидва збираються на пристрої без AI і без витрат."))
+            "Майстер-промпт — багаторазова інструкція для повторюваних завдань. Мета-промпт — інструкція, за якою нейромережа сама пише промпти. Обидва збираються на пристрої без AI і без витрат."), help = HelpTopic.MASTER)
         Panel {
             FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 MasterKind.entries.forEach { kind ->

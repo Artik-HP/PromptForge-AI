@@ -16,27 +16,29 @@ data class Proposal(
 data class EditorDraft(val title: String, val text: TextFieldValue, val format: Format, val projectId: String)
 data class UiState(
     val screen: Screen = Screen.HOME,
-    val archive: Archive = Archive(),
+    override val archive: Archive = Archive(),
     val ready: Boolean = false,
-    val concept: String = "",
-    val options: GenerationOptions = GenerationOptions(),
-    val projectId: String = "",
+    override val concept: String = "",
+    override val options: GenerationOptions = GenerationOptions(),
+    override val projectId: String = "",
     val historyProjectId: String? = null,
     val editor: Prompt? = null,
     val editorUncommitted: Boolean = false,
     val draft: EditorDraft? = null,
-    val catalog: List<Model> = emptyList(),
+    override val catalog: List<Model> = emptyList(),
     val catalogEndpoint: String = "",
     val catalogTime: Long = 0,
-    val hasKey: Boolean = false,
+    override val hasKey: Boolean = false,
     val status: String? = null,
-    val busy: Boolean = false,
+    /** Why the last AI run failed, while the studio offers to finish it offline. */
+    override val failure: String? = null,
+    override val busy: Boolean = false,
     val runId: String = "",
-    val loadingModels: Boolean = false,
-    val stage: Stage? = null,
-    val stream: String = "",
+    override val loadingModels: Boolean = false,
+    override val stage: Stage? = null,
+    override val stream: String = "",
     val proposal: Proposal? = null,
-    val interview: Interview? = null,
+    override val interview: Interview? = null,
     val pendingStudioDraft: StudioDraft? = null,
     val pendingEditor: Prompt? = null,
     val pendingTemplate: TemplateFill? = null,
@@ -45,18 +47,23 @@ data class UiState(
     val assistInput: String = "",
     val assistContext: AssistContext = AssistContext.NONE,
     val assistProposal: AssistPlan? = null,
-    val master: MasterSpec = MasterSpec(),
+    override val master: MasterSpec = MasterSpec(),
     val app: AppSpec = AppSpec(),
     /** The studio picks the mode from the text until the user chooses one. */
-    val auto: Boolean = true,
+    override val auto: Boolean = true,
     /** Repository material in the studio text; each run that sends it needs [repoConsent] first. */
-    val repoAttachment: RepoAttachment? = null,
-    val repoConsent: Proposal? = null
-)
+    override val repoAttachment: RepoAttachment? = null,
+    val repoConsent: Proposal? = null,
+    val assistConsent: AssistPlan? = null,
+    /** The first run stays open while it connects: a saved key alone must not close it. */
+    val onboarding: Boolean = false
+) : StudioUi {
+    val firstRun: Boolean get() = !archive.settings.onboarded && archive.prompts.isEmpty() && (!hasKey || onboarding)
+}
 data class ExportFile(val name: String, val mime: String, val body: String)
 data class TemplateFill(val template: Template, val variables: List<String>)
 
-class StudioViewModel(application: Application) : AndroidViewModel(application) {
+class StudioViewModel(application: Application) : AndroidViewModel(application), StudioActions {
     private val store = WorkspaceStore(application)
     private val keys = KeyVault(application)
     private val engine = GenerationEngine()
@@ -135,19 +142,19 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         state.update { if (connection(it.archive.settings.provider) == connection(profile)) it.copy(hasKey = exists) else it }
     }
 
-    fun show(screen: Screen) = state.update { it.copy(screen = screen, historyProjectId = null) }
+    override fun show(screen: Screen) = state.update { it.copy(screen = screen, historyProjectId = null) }
     fun showProjectHistory(projectId: String) = state.update { it.copy(screen = Screen.HISTORY, historyProjectId = projectId) }
     fun status(code: String?) = state.update { it.copy(status = code) }
-    fun concept(text: String) {
+    override fun concept(text: String) {
         if (text.length <= MAX_TEXT) updateStudio {
             val options = if (it.auto) it.options.withSuggestion(suggestMode(text)) else it.options
-            it.copy(concept = text, options = options, repoAttachment = it.repoAttachment.takeIf { _ -> text.isNotBlank() },
+            it.copy(concept = text, options = options, failure = null, repoAttachment = it.repoAttachment.takeIf { _ -> text.isNotBlank() },
                 interview = it.interview.takeIf { _ -> sameInterviewTask(it.concept, text) && it.options.sameInterviewScope(options) })
         }
         else status("text_limit")
     }
     /** A mode or kind the user picks by hand ends the automatic choice. */
-    fun options(options: GenerationOptions) = updateStudio {
+    override fun options(options: GenerationOptions) = updateStudio {
         it.copy(options = options, auto = it.auto && options.mode == it.options.mode && options.kind == it.options.kind,
             interview = it.interview.takeIf { _ -> it.options.sameInterviewScope(options) })
     }
@@ -164,12 +171,12 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         HomeAction.APP -> show(Screen.APP)
         HomeAction.ASSISTANT -> show(Screen.ASSISTANT)
     }
-    fun autoMode() = updateStudio {
+    override fun autoMode() = updateStudio {
         val suggestion = suggestMode(it.concept)
         val options = it.options.copy(mode = suggestion.mode, kind = suggestion.kind)
         it.copy(auto = true, options = options, interview = it.interview.takeIf { _ -> it.options.sameInterviewScope(options) })
     }
-    fun useProject(key: String) {
+    override fun useProject(key: String) {
         val current = ui.value
         proposeStudioDraft(StudioDraft(current.concept, current.options, key, repo = current.repoAttachment, auto = current.auto))
     }
@@ -215,15 +222,10 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
     fun dismissTemplate() = state.update { it.copy(pendingTemplate = null) }
-    fun applyTemplateValues(values: Map<String, String>) {
+    fun applyTemplateValues(body: String) {
         val pending = ui.value.pendingTemplate ?: return
-        try {
-            val body = fillTemplate(pending.template.body, values)
-            dismissTemplate()
-            openTemplate(pending.template, body)
-        } catch (error: IllegalArgumentException) {
-            status(errorCode(error))
-        }
+        dismissTemplate()
+        openTemplate(pending.template, body)
     }
     private fun openTemplate(template: Template, body: String) {
         val current = ui.value
@@ -234,7 +236,8 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         val options = if (useOriginal && prompt.generationOptions != null) prompt.generationOptions
         else ui.value.options.copy(mode = if (useOriginal) prompt.mode else Mode.IMPROVE,
             format = prompt.format, category = prompt.category)
-        proposeStudioDraft(StudioDraft(if (useOriginal) prompt.original else prompt.body, options, prompt.projectId))
+        // The mode was chosen on purpose, so typing must not switch it.
+        proposeStudioDraft(StudioDraft(if (useOriginal) prompt.original else prompt.body, options, prompt.projectId, repo = prompt.repo, auto = false))
     }
     /** Text shared by another app. It only fills the studio draft and never starts a request. */
     fun receive(raw: CharSequence?) {
@@ -249,12 +252,12 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     private fun openShared(text: String) = proposeStudioDraft(StudioDraft(text, ui.value.options))
     fun openVariant(prompt: Prompt, body: String, number: Int) = edit(prompt.copy(
         id = id(), title = "${prompt.title.take(110)} · $number", body = body, format = Format.MARKDOWN,
-        favorite = false, revisions = emptyList(), notes = emptyList(), estimatedSavings = null,
+        favorite = false, revisions = emptyList(), notes = emptyList(), estimatedSavings = null, check = null,
         created = System.currentTimeMillis(), updated = System.currentTimeMillis()
     ))
     fun duplicate(prompt: Prompt, suffix: String) = work { if (store.duplicate(prompt.id, suffix) != null) status("duplicated") }
 
-    fun clearStudio() {
+    override fun clearStudio() {
         val current = ui.value
         proposeStudioDraft(StudioDraft("", current.options, current.projectId))
     }
@@ -361,31 +364,145 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
+    /** The language chosen on the first run is also the language of the prompts, until the user picks another. */
+    fun chooseLanguage(language: Language) = work {
+        store.configure { it.copy(language = language, options = it.options.copy(outputLanguage = language)) }
+        updateStudio { it.copy(options = it.options.copy(outputLanguage = language)) }
+    }
+    /** The main button: AI when it is connected and wanted, otherwise the offline engine. */
+    override fun create(ai: Boolean) = if (ai) prepare(false) else createLocal()
+    override fun askQuestions() = prepare(true)
+    override fun runStage(stage: Stage) = prepare(false, only = stage)
+    private var lastRun: () -> Unit = { prepare(false) }
+    override fun retry() = lastRun()
+    override fun pickModel(model: Model) { configure { it.replaceProvider(it.provider.copy(model = model.id)) } }
+    override fun saveDefaults() {
+        val options = ui.value.options
+        configure { it.copy(options = options) }
+        status("saved")
+    }
+    override fun clarify() {
+        val current = ui.value
+        val interview = localInterview(current.concept, current.options)
+        if (interview.questions.isEmpty()) status("no_questions")
+        else updateStudio { it.copy(interview = it.interview.merge(interview.questions, interview.choices)) }
+    }
+    private fun UiState.studioInput() = GenerationInput(concept, options, archive.settings.provider, archive.settings.instructions,
+        archive.projects.firstOrNull { it.id == projectId }, archive.categories.firstOrNull { it.id == options.category },
+        interview?.answered.orEmpty(), false, interview?.undecided.orEmpty(), interview?.defaults.orEmpty(), repoAttachment)
+    private fun createLocal() {
+        if (generation?.isActive == true) return
+        val input = ui.value.studioInput()
+        generation = viewModelScope.launch {
+            state.update { it.copy(busy = true, stage = null, stream = "", status = null, failure = null) }
+            try {
+                val value = withContext(Dispatchers.Default) { LocalEngine.run(input) }
+                keep(input.record(value.body).copy(notes = value.notes, estimatedSavings = value.estimatedSavings))
+            } catch (error: CancellationException) {
+                status("cancelled")
+            } catch (error: StrictLimitError) {
+                keepUnsaved(input, error)
+            } catch (error: Exception) {
+                status(errorCode(error))
+            } finally {
+                state.update { it.copy(busy = false, stage = null, stream = "") }
+            }
+        }
+    }
+    private suspend fun keep(prompt: Prompt) {
+        store.put(prompt)
+        if (ui.value.recoverEditor() != null && ui.value.editor?.id != prompt.id) status("generated_kept_draft")
+        else {
+            attachEditor(prompt)
+            status("generated")
+        }
+    }
+    // The answer already exists: offer it as an unsaved draft instead of discarding it.
+    private fun keepUnsaved(input: GenerationInput, error: StrictLimitError) {
+        if (ui.value.recoverEditor() == null) {
+            attachEditor(input.record(error.body), uncommitted = true)
+            status("strict_kept")
+        } else status("strict_limit")
+    }
+    override fun dismissFailure() = state.update { it.copy(failure = null) }
+    private fun fail(error: Exception, studio: Boolean = true) {
+        val code = errorCode(error)
+        if (studio && code in offlineWayOut && ui.value.screen == Screen.STUDIO) state.update { it.copy(failure = code) } else status(code)
+    }
+
+    /** Loads the model list when it is missing or stale, picks a free model if none is chosen, then runs [next]. */
+    private fun withCatalog(studio: Boolean, next: () -> Unit) {
+        val current = ui.value
+        val selected = current.archive.settings.provider
+        if (current.catalogReady && selected.model.isNotBlank()) return next()
+        if (modelJob?.isActive == true) return
+        if (selected.openRouter && !current.hasKey) return fail(IllegalArgumentException("key_missing"), studio)
+        modelJob = viewModelScope.launch {
+            state.update { it.copy(loadingModels = true, status = null, failure = null) }
+            try {
+                val api = withContext(Dispatchers.IO) { ChatApi(selected, keys.get(selected)) }
+                val models = withTimeout(60_000) { api.models() }
+                require(models.isNotEmpty()) { "model_missing" }
+                if (selected.model.isBlank()) {
+                    val chosen = freeDefault(models) ?: error("model_missing")
+                    store.configure { it.replaceProvider(selected.copy(model = chosen.id)) }
+                    withTimeout(5_000) { ui.first { it.archive.settings.provider.model.isNotBlank() } }
+                }
+                state.update {
+                    if (connection(selected) != connection(it.archive.settings.provider)) it
+                    else it.copy(catalog = models, catalogEndpoint = connection(selected), catalogTime = System.currentTimeMillis())
+                }
+            } catch (error: TimeoutCancellationException) {
+                fail(ProviderError("timeout"), studio)
+                return@launch
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                fail(error, studio)
+                return@launch
+            } finally {
+                state.update { it.copy(loadingModels = false) }
+            }
+            if (ui.value.catalogReady) next()
+        }
+    }
+    private val UiState.catalogReady: Boolean get() =
+        catalogEndpoint == connection(archive.settings.provider) && System.currentTimeMillis() - catalogTime <= 1_800_000
+
     fun prepare(ask: Boolean, fragment: Prompt? = null, selection: IntRange? = null, only: Stage? = null) {
         if (generation?.isActive == true) return
+        if (fragment == null) lastRun = { prepare(ask, only = only) }
+        withCatalog(fragment == null) { prepareRun(ask, fragment, selection, only) }
+    }
+    private fun prepareRun(ask: Boolean, fragment: Prompt?, selection: IntRange?, only: Stage?) {
         try {
             val current = ui.value
             val settings = current.archive.settings
             val selected = settings.provider
             current.requireCatalog()
+            // The model list may take a while; text typed meanwhile must not be replaced by a result made from the old text.
+            if (fragment != null && !current.stillHolds(fragment)) { status("selection_changed"); return }
             val options = if (fragment == null) current.options else current.options.forFragment(fragment)
             val interview = current.interview.takeIf { fragment == null }
             val source = if (fragment != null && selection != null) fragment.body.substring(selection) else current.concept
             val input = GenerationInput(source, options, selected, settings.instructions,
                 current.archive.projects.firstOrNull { it.id == (fragment?.projectId ?: current.projectId) },
                 current.archive.categories.firstOrNull { it.id == options.category },
-                interview?.answered.orEmpty(), fragment != null, interview?.undecided.orEmpty(), interview?.defaults.orEmpty())
+                interview?.answered.orEmpty(), fragment != null, interview?.undecided.orEmpty(), interview?.defaults.orEmpty(),
+                if (fragment != null) fragment.repo else current.repoAttachment)
             val plan = engine.plan(input, current.catalog, ask, only)
             // A budget that cannot cover even the first stage would only fail after the approval.
             require(engine.estimate(plan.copy(stages = plan.stages.take(1))) <= plan.budget) { "budget_exceeded" }
             val proposal = Proposal(plan, selection, fragment, engine.estimate(plan))
             // Repository material needs its own consent before the usual spending approval.
-            if (fragment == null && current.repoAttachment != null) state.update { it.copy(repoConsent = proposal) }
+            if (input.repo != null) state.update { it.copy(repoConsent = proposal) }
             else if (plan.paid) state.update { it.copy(proposal = proposal) } else run(proposal, false)
         } catch (error: Exception) {
-            status(errorCode(error))
+            fail(error, fragment == null)
         }
     }
+    private fun UiState.stillHolds(prompt: Prompt) = editor?.id == prompt.id && draft?.let {
+        it.text.text == prompt.body && it.title == prompt.title && it.format == prompt.format && it.projectId == prompt.projectId } == true
     private fun UiState.requireCatalog() {
         val selected = archive.settings.provider
         require(!selected.openRouter || hasKey) { "key_missing" }
@@ -399,6 +516,9 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     fun assistContext(context: AssistContext) = state.update { it.copy(assistContext = context) }
     fun ask() {
         if (generation?.isActive == true) return
+        withCatalog(false, ::askRun)
+    }
+    private fun askRun() {
         try {
             val current = ui.value
             current.requireCatalog()
@@ -409,11 +529,22 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
             }
             val settings = current.archive.settings
             val plan = assistant.plan(current.assistInput, current.chat, current.assistContext, text,
-                settings.provider, current.catalog, current.options, settings.language)
-            if (plan.paid) state.update { it.copy(assistProposal = plan) } else runAssist(plan, false)
+                settings.provider, current.catalog, current.options, settings.language).copy(repo = when (current.assistContext) {
+                    AssistContext.NONE -> null
+                    AssistContext.STUDIO -> current.repoAttachment
+                    AssistContext.EDITOR -> current.editor?.repo
+                })
+            if (plan.repo != null) state.update { it.copy(assistConsent = plan) }
+            else if (plan.paid) state.update { it.copy(assistProposal = plan) } else runAssist(plan, false)
         } catch (error: Exception) {
             status(errorCode(error))
         }
+    }
+    fun dismissAssistConsent() = state.update { it.copy(assistConsent = null) }
+    fun approveAssistRepo(plan: AssistPlan) {
+        if (ui.value.assistConsent != plan) return
+        dismissAssistConsent()
+        if (plan.paid) state.update { it.copy(assistProposal = plan) } else runAssist(plan, false)
     }
     fun dismissAssist() = state.update { it.copy(assistProposal = null) }
     fun approveAssist(plan: AssistPlan) {
@@ -466,7 +597,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     // Master prompts built offline open as unsaved drafts; nothing is sent anywhere.
-    fun master(spec: MasterSpec) {
+    override fun master(spec: MasterSpec) {
         state.update { it.copy(master = spec) }
         if (!ui.value.ready || clearingWorkspace) return
         masterSave?.cancel()
@@ -515,8 +646,8 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     // "Repository task": built offline; only "Improve with AI" sends anything, after its own consent.
-    fun repoBuild(text: String) = edit(Prompt(title = titleOf(text), body = text, format = Format.MARKDOWN,
-        mode = Mode.REPO, category = "code", projectId = repo.ui.value.draft.projectId.takeIf { key -> ui.value.archive.projects.any { it.id == key } }.orEmpty()))
+    fun repoBuild(text: String, attachment: RepoAttachment) = edit(Prompt(title = titleOf(text), body = text, format = Format.MARKDOWN,
+        mode = Mode.REPO, category = "code", repo = attachment, projectId = repo.ui.value.draft.projectId.takeIf { key -> ui.value.archive.projects.any { it.id == key } }.orEmpty()))
     fun repoImprove(text: String, attachment: RepoAttachment) {
         val current = ui.value
         val project = repo.ui.value.draft.projectId.takeIf { key -> current.archive.projects.any { it.id == key } } ?: current.projectId
@@ -539,7 +670,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     fun connectOpenRouter(key: String) {
         if (modelJob?.isActive == true) return
         modelJob = work {
-            state.update { it.copy(loadingModels = true, status = null) }
+            state.update { it.copy(loadingModels = true, status = null, onboarding = !it.archive.settings.onboarded) }
             try {
                 val profile = ui.value.archive.settings.providers.firstOrNull { it.openRouter } ?: ProviderProfile()
                 withContext(Dispatchers.IO) { keys.put(profile, key.trim()) }
@@ -559,13 +690,14 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     }
     fun finishOnboarding(firstPrompt: String?) = work {
         store.configure { it.copy(onboarded = true) }
+        state.update { it.copy(onboarding = false) }
         if (firstPrompt.isNullOrBlank()) { show(Screen.HOME); return@work }
         concept(firstPrompt.trim())
         show(Screen.STUDIO)
-        if (ui.value.hasKey && ui.value.catalog.isNotEmpty()) prepare(false) else status("onboarding_done")
+        create(ui.value.aiReady)
     }
 
-    fun interviewAnswer(question: String, answer: String) {
+    override fun interviewAnswer(question: String, answer: String) {
         if (answer.length > 3000) { status("context_limit"); return }
         updateStudio {
             it.copy(interview = it.interview?.let { session ->
@@ -583,9 +715,10 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     private fun run(proposal: Proposal, approved: Boolean) {
         if (generation?.isActive == true) return
         val run = id()
+        var first: GenerationOutput? = null
         generation = viewModelScope.launch {
             val plan = proposal.plan
-            state.update { it.copy(busy = true, runId = run, stage = null, stream = "", status = null) }
+            state.update { it.copy(busy = true, runId = run, stage = null, stream = "", status = null, failure = null) }
             try {
                 val key = withContext(Dispatchers.IO) { keys.get(plan.input.profile) }
                 val value = withTimeout(360_000) {
@@ -596,14 +729,14 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                         }
                     }, { record ->
                         withContext(NonCancellable) { store.put(record) }
-                    })
+                    }, { first = it })
                 }
                 if (value.noQuestions) {
                     status("no_questions")
                 } else if (value.questions.isNotEmpty()) {
                     updateStudio { it.copy(interview = it.interview.merge(value.questions, value.choices), screen = Screen.STUDIO) }
                 } else {
-                    val prompt = if (proposal.editor != null && proposal.fragmentRange != null) {
+                    if (proposal.editor != null && proposal.fragmentRange != null) {
                         val before = proposal.editor
                         val result = before.body.replaceRange(proposal.fragmentRange, value.body)
                         if (runCatching { PromptFiles.validate(result, before.format) }.isFailure) {
@@ -616,39 +749,47 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                             error("format_invalid")
                         }
                         val titled = before.title.ifBlank { result.lineSequence().firstOrNull { it.isNotBlank() }?.take(72).orEmpty() }
-                        store.revisePrompt(before, titled, result, before.format, before.projectId)
-                    } else {
-                        plan.input.record(value.body).copy(notes = value.notes, estimatedSavings = value.estimatedSavings)
-                            .also { store.put(it) }
-                    }
-                    if (ui.value.recoverEditor() != null && ui.value.editor?.id != prompt.id) status("generated_kept_draft")
-                    else {
-                        attachEditor(prompt)
-                        status("generated")
-                    }
+                        val prompt = store.revisePrompt(before, titled, result, before.format, before.projectId)
+                        if (ui.value.recoverEditor() != null && ui.value.editor?.id != prompt.id) status("generated_kept_draft")
+                        else {
+                            attachEditor(prompt)
+                            status("generated")
+                        }
+                    } else keep(plan.input.record(value.body).copy(notes = value.notes, estimatedSavings = value.estimatedSavings, check = value.check))
                 }
             } catch (error: TimeoutCancellationException) {
-                status("timeout")
+                if (!keepFirst(plan.input, first)) fail(ProviderError("timeout"), proposal.editor == null)
             } catch (error: CancellationException) {
-                status("cancelled")
+                if (!keepFirst(plan.input, first)) status("cancelled")
             } catch (error: StrictLimitError) {
-                // The answer is already paid for: offer it as an unsaved draft instead of discarding it.
-                if (ui.value.recoverEditor() == null) {
-                    attachEditor(plan.input.record(error.body), uncommitted = true)
-                    status("strict_kept")
-                } else status("strict_limit")
+                keepUnsaved(plan.input, error)
             } catch (error: Exception) {
-                status(errorCode(error))
+                fail(error, proposal.editor == null)
             } finally {
                 state.update { it.copy(busy = false, runId = "", stage = null, stream = "") }
             }
         }
     }
 
+    /** The run stopped during the optional repair: the first answer is complete, so it is saved. */
+    private suspend fun keepFirst(input: GenerationInput, first: GenerationOutput?): Boolean {
+        val value = first ?: return false
+        withContext(NonCancellable) {
+            try {
+                if (input.options.strict && value.body.characters() > input.options.maxChars) keepUnsaved(input, StrictLimitError(value.body))
+                else {
+                    keep(input.record(value.body).copy(notes = value.notes, estimatedSavings = value.estimatedSavings, check = value.check))
+                    status("repair_stopped")
+                }
+            } catch (error: Exception) { status(errorCode(error)) }
+        }
+        return true
+    }
+
     private fun GenerationInput.record(body: String) = Prompt(
         title = original.lineSequence().firstOrNull { it.isNotBlank() }?.take(72).orEmpty(),
         original = original, body = body, format = options.format, mode = options.mode,
-        category = options.category, projectId = project?.id.orEmpty(), generationOptions = options
+        category = options.category, projectId = project?.id.orEmpty(), generationOptions = options, repo = repo
     )
 
     fun saveEditor(base: Prompt, title: String, body: String, format: Format, project: String) = work {

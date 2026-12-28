@@ -19,132 +19,20 @@ import app.promptforge.studio.*
 import java.awt.Frame
 import java.math.BigDecimal
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun StudioPane(ui: DesktopState, model: DesktopModel) {
-    val options = ui.options
-    val language = LocalLanguage.current
-    val enabled = !ui.busy
-    val expert = ui.archive.settings.expert
-    var more by remember { mutableStateOf(false) }
-    var picking by remember { mutableStateOf(false) }
-    val suggestion = remember(ui.concept) { suggestMode(ui.concept).takeIf { ui.concept.isNotBlank() } }
-    if (picking) ModePicker(options.mode, { picking = false }, { model.autoMode(); picking = false }) { mode ->
-        model.options(options.copy(mode = mode)); picking = false
-    }
-    Page {
-        Heading(Screen.STUDIO.title.local(), l("Во что превратим идею?", "What will you turn your idea into?", "На що перетворимо ідею?"))
-        Panel {
-            if (expert) {
-                Section(l("Режим работы", "Mode", "Режим роботи"), modeHelp())
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Mode.entries.forEach { mode ->
-                        FilterChip(mode == options.mode, { model.options(options.copy(mode = mode)) }, { Text(mode.title.local()) }, enabled = enabled)
-                    }
-                }
+    Column(Modifier.fillMaxSize()) {
+        Page(Modifier.weight(1f)) {
+            Heading(Screen.STUDIO.title.local(), l("Опишите задачу — получите готовый промпт.", "Describe a task and get a finished prompt.", "Опишіть завдання — отримайте готовий промпт."))
+            if (ui.busy && ui.stage != Stage.ASSIST && ui.stream.isNotBlank()) Panel {
+                Text(ui.stream.takeLast(2400), style = MaterialTheme.typography.bodySmall)
             }
-            Field(ui.concept, model::concept, l("Опишите задачу или вставьте промпт", "Describe the task or paste a prompt", "Опишіть завдання або вставте промпт"),
-                lines = 6, maxLines = 18, limit = Int.MAX_VALUE, enabled = enabled)
-            Text("${ui.concept.characters()} ${l("симв.", "chars", "симв.")} · ~${tokenEstimate(ui.concept)} ${l("ток.", "tokens", "ток.")}",
-                style = MaterialTheme.typography.labelMedium)
-            if (!expert) ModeHint(options, suggestion, ui.auto, { picking = true }, { model.show(Screen.REPO) })
-            ui.repoAttachment?.let { attachment ->
-                Text(l("Материалы репозитория", "Repository material", "Матеріали репозиторію") + ": ${attachment.slug} · " +
-                    l("файлов", "files", "файлів") + " ${attachment.files.size} · ~${attachment.tokens} " + l("ток.", "tokens", "ток."),
-                    style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
-            }
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
-                Choice(l("Для какой нейросети", "Target AI", "Для якої нейромережі"), options.target, targets.map { it.name }, { it },
-                    Modifier.weight(1f), enabled) { model.options(options.copy(target = it)) }
-                val none = l("Без проекта", "No project", "Без проєкту")
-                if (ui.archive.projects.isNotEmpty()) {
-                    val projects = mapOf("" to none) + ui.archive.projects.associate { it.id to it.title }
-                    Choice(l("Проект", "Project", "Проєкт"), projects[ui.projectId] ?: none, projects.keys.toList(), { projects.getValue(it) },
-                        Modifier.weight(1f), enabled, select = model::useProject)
-                }
-            }
-            if (options.target == "Custom") Field(options.targetContext, { model.options(options.copy(targetContext = it)) },
-                l("Название и возможности цели", "Target name and capabilities", "Назва й можливості цілі"), lines = 2, limit = 3000, enabled = enabled)
-            if (!expert) TextButton(onClick = { more = !more }) {
-                Text(if (more) l("Скрыть дополнительное", "Hide more options", "Сховати додаткове") else l("Дополнительно", "More options", "Додатково"))
-            }
+            StudioForm(ui, model, lines = 6)
         }
-        if (expert || more) Panel {
-            Section(l("Параметры запуска", "Run settings", "Налаштування запуску"), l(
-                "Модель генерации обрабатывает текст. Нулевой бюджет допускает только бесплатные модели OpenRouter, остальные запуски требуют разрешения.",
-                "The generation model processes the text. A zero budget allows only free OpenRouter models; other runs need approval.",
-                "Модель генерації обробляє текст. Нульовий бюджет дозволяє лише безплатні моделі OpenRouter, інші запуски потребують дозволу."))
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                TextButton(onClick = { model.show(Screen.LIBRARY) }) { Text(l("Из шаблона", "Use template", "Із шаблону")) }
-                builderScreen(options.mode)?.let { screen ->
-                    TextButton(onClick = {
-                        if (options.mode == Mode.META && ui.master.blank) model.master(ui.master.copy(kind = MasterKind.META))
-                        model.show(screen)
-                    }) { Text(l("Конструктор без AI", "Builder without AI", "Конструктор без AI")) }
-                }
-                if (ui.concept.isNotEmpty()) TextButton(onClick = model::clearStudio, enabled = enabled) {
-                    Text(l("Очистить черновик", "Clear draft", "Очистити чернетку"))
-                }
-            }
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                val depth = Depth.entries.associateWith { it.title[language] }
-                Choice(l("Глубина", "Depth", "Глибина"), depth.getValue(options.depth), Depth.entries, { depth.getValue(it) },
-                    Modifier.weight(1f), enabled, { "×${it.requests}" }) { model.options(options.copy(depth = it)) }
-                val names = (categories.map { it.key } + ui.archive.categories.map { it.id }).associateWith { categoryName(ui.archive, it, language) }
-                Choice(l("Категория", "Category", "Категорія"), categoryName(ui.archive, options.category, language),
-                    names.keys.toList(), { names.getValue(it) }, Modifier.weight(1f), enabled) { model.options(options.copy(category = it)) }
-            }
-            PromptShape(options, enabled, model::options)
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                val languages = mapOf(Language.RU to "Русский", Language.EN to "English", Language.UK to "Українська")
-                Choice(l("Язык результата", "Output language", "Мова результату"), languages.getValue(options.outputLanguage),
-                    Language.entries, { languages.getValue(it) }, Modifier.weight(1f), enabled) { model.options(options.copy(outputLanguage = it)) }
-                Choice(l("Формат", "Format", "Формат"), options.format.name, Format.entries, { it.name }, Modifier.weight(1f), enabled) {
-                    model.options(options.copy(format = it))
-                }
-                Field(options.budget, { model.options(options.copy(budget = it)) }, l("Бюджет запуска, USD", "Run budget, USD", "Бюджет запуску, USD"),
-                    Modifier.weight(1f), limit = 18, type = KeyboardType.Decimal, enabled = enabled)
-            }
-            if (options.format == Format.CUSTOM) Field(options.customFormat, { model.options(options.copy(customFormat = it)) },
-                l("Правила формата", "Format rules", "Правила формату"), lines = 2, limit = 2000, enabled = enabled)
-            if (options.mode == Mode.VARIANTS) Choice(l("Число вариантов", "Number of variants", "Кількість варіантів"),
-                options.variants.toString(), (2..6).toList(), { it.toString() }, enabled = enabled) { model.options(options.copy(variants = it)) }
-            val provider = ui.archive.settings.provider
-            if (ui.catalog.isNotEmpty()) Choice(l("Модель генерации", "Generation model", "Модель генерації"),
-                provider.model.ifBlank { l("Выберите модель", "Choose a model", "Виберіть модель") }, ui.catalog, { it.id },
-                enabled = enabled, itemNote = ::priceLabel) { model.chooseModel(null, it) }
-            else OutlinedButton(onClick = { model.show(Screen.SETTINGS) }) {
-                Text(provider.model.ifBlank { l("Подключить модель в настройках", "Connect a model in Settings", "Підключити модель у налаштуваннях") })
-            }
-            Toggle(l("Экономить токены", "Use fewer tokens", "Заощаджувати токени"), options.tokenEfficient || options.mode == Mode.OPTIMIZE,
-                enabled && options.mode != Mode.OPTIMIZE) { model.options(options.copy(tokenEfficient = it)) }
-            Toggle(l("Строгий лимит символов", "Enforce character limit", "Суворий ліміт символів"), options.strict, enabled) {
-                model.options(options.copy(strict = it))
-            }
-            Toggle(l("Предложить уточняющие вопросы", "Offer clarifying questions", "Запропонувати уточнювальні питання"), options.questions, enabled) {
-                model.options(options.copy(questions = it))
-            }
-            Text(l("Творческая свобода", "Creative freedom", "Творча свобода") + " · " + (options.creativity * 100).toInt() + "%")
-            Slider(options.creativity, { model.options(options.copy(creativity = it)) }, enabled = enabled)
-        }
-        ui.interview?.let { interview -> InterviewPanel(interview, enabled, model::interviewAnswer) }
-        if (ui.busy && ui.stage != Stage.ASSIST && ui.stream.isNotBlank()) Panel {
-            Text(ui.stream.takeLast(2400), style = MaterialTheme.typography.bodySmall)
-        }
-        Text(l("Получатель текста", "Text recipient", "Одержувач тексту") + " · ${ui.archive.settings.provider.name} · " + l("онлайн", "online", "онлайн"),
-            style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            val asking = options.mode == Mode.INTERVIEW || options.questions
-            Button(onClick = { model.prepare(false) }, enabled = enabled && ui.concept.isNotBlank(), shape = RoundedCornerShape(16.dp)) {
-                Text(when {
-                    options.mode == Mode.AUDIT -> l("Провести аудит", "Run audit", "Провести аудит")
-                    asking && ui.interview == null -> l("Создать без уточнений", "Generate without questions", "Створити без уточнень")
-                    else -> l("Сгенерировать", "Generate", "Згенерувати")
-                })
-            }
-            if (asking) OutlinedButton(onClick = { model.prepare(true) }, enabled = enabled && ui.concept.isNotBlank()) {
-                Text(if (ui.interview == null) l("Задать уточняющие вопросы", "Ask clarifying questions", "Поставити уточнювальні питання")
-                    else l("Уточнить по ответам", "Ask follow-up questions", "Уточнити за відповідями"))
+        Surface(color = MaterialTheme.colorScheme.surfaceContainerLow) {
+            Column(Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                if (ui.loadingModels) LinearProgressIndicator(Modifier.fillMaxWidth())
+                StudioRun(ui, model)
             }
         }
     }
@@ -154,13 +42,14 @@ fun StudioPane(ui: DesktopState, model: DesktopModel) {
 @Composable
 fun EditorPane(ui: DesktopState, model: DesktopModel, window: Frame?) {
     val edit = ui.editor
-    var checking by remember { mutableStateOf(false) }
     var exporting by remember { mutableStateOf(false) }
-    var filling by remember { mutableStateOf<List<String>?>(null) }
+    var revisions by remember { mutableStateOf(false) }
+    var variantsOpen by remember { mutableStateOf(false) }
     val enabled = !ui.busy
     val importTitle = l("Импорт файла", "Import file", "Імпорт файлу")
+    val exportTitle = l("Экспорт", "Export", "Експорт")
     Page {
-        Heading(Screen.EDITOR.title.local(), l("Редактирование, проверка и экспорт промпта", "Edit, validate and export your prompt", "Редагування, перевірка й експорт промпту"))
+        Heading(Screen.EDITOR.title.local(), l("Проверьте промпт и скопируйте его в свою нейросеть.", "Check the prompt and copy it into your AI.", "Перевірте промпт і скопіюйте його у свою нейромережу."))
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             OutlinedButton(onClick = model::newPrompt, enabled = enabled) { Text(l("Новый промпт", "New prompt", "Новий промпт")) }
             OutlinedButton(onClick = { chooseFile(window, importTitle, save = false)?.let(model::importPrompt) }, enabled = enabled) { Text(importTitle) }
@@ -169,7 +58,10 @@ fun EditorPane(ui: DesktopState, model: DesktopModel, window: Frame?) {
             Panel { Text(l("Откройте промпт из истории или создайте новый.", "Open a prompt from history or create a new one.", "Відкрийте промпт з історії або створіть новий.")) }
             return@Page
         }
-        val variables = remember(edit.body) { runCatching { templateVariables(edit.body) }.getOrDefault(emptyList()) }
+        val current = edit.base.copy(title = edit.title, body = edit.body, format = edit.format,
+            favorite = ui.archive.prompts.firstOrNull { it.id == edit.base.id }?.favorite == true)
+        val saved = remember(edit.base.revisions) { edit.base.revisions.filter { it.body.isNotBlank() } }
+        val variants = remember(edit.base.mode, edit.format, edit.body) { variantsOf(edit.base, edit.body, edit.format) }
         Panel {
             if (edit.dirty) Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(l("Несохранённые правки", "Unsaved edits", "Незбережені правки"), Modifier.weight(1f), color = MaterialTheme.colorScheme.primary,
@@ -178,85 +70,31 @@ fun EditorPane(ui: DesktopState, model: DesktopModel, window: Frame?) {
             }
             Field(edit.title, { next -> model.editor { it.copy(title = next) } }, l("Название", "Title", "Назва"), limit = 120, enabled = enabled)
             OutlinedTextField(edit.body, { next -> model.editor { it.copy(body = next) } }, Modifier.fillMaxWidth(),
-                label = { Text(l("Текст промпта", "Prompt text", "Текст промпту")) }, minLines = 16, maxLines = 30, enabled = enabled,
+                label = { Text(l("Текст промпта", "Prompt text", "Текст промпту")) }, minLines = 14, maxLines = 26, enabled = enabled,
                 shape = RoundedCornerShape(14.dp), textStyle = MaterialTheme.typography.bodyMedium)
             Text("${edit.body.characters()} ${l("симв.", "chars", "симв.")} · ~${tokenEstimate(edit.body)} ${l("ток.", "tokens", "ток.")}",
                 style = MaterialTheme.typography.labelMedium)
-            Choice(l("Формат", "Format", "Формат"), edit.format.name, Format.entries, { it.name }, enabled = enabled) { next -> model.editor { it.copy(format = next) } }
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                Button(onClick = model::saveEditor, enabled = enabled && edit.title.isNotBlank() && edit.body.isNotBlank()) { Text(l("Сохранить", "Save", "Зберегти")) }
-                OutlinedButton(onClick = { copyText(edit.body); model.status("copied") }, enabled = edit.body.isNotBlank()) { Text(l("Копировать", "Copy", "Копіювати")) }
-                if (variables.isNotEmpty()) OutlinedButton(onClick = { filling = variables }) { Text(l("Заполнить и копировать", "Fill and copy", "Заповнити й копіювати")) }
-                OutlinedButton(onClick = { checking = true }, enabled = edit.body.isNotBlank()) { Text(l("Проверить без AI", "Check without AI", "Перевірити без AI")) }
-                OutlinedButton(onClick = { exporting = true }, enabled = edit.body.isNotBlank()) { Text(l("Экспорт", "Export", "Експорт")) }
-                OutlinedButton(onClick = model::editorTemplate, enabled = edit.body.isNotBlank()) { Text(l("Сохранить как шаблон", "Save as template", "Зберегти як шаблон")) }
-                OutlinedButton(onClick = { model.toStudio(edit.body, ui.options.copy(mode = Mode.IMPROVE, format = edit.format)) },
-                    enabled = enabled && edit.body.isNotBlank()) { Text(l("Доработать в студии", "Refine in studio", "Доопрацювати у студії")) }
-            }
+            EditorTools(edit.base, edit.title, edit.body, edit.format, enabled, edit.base.generationOptions?.target ?: ui.options.target,
+                save = model::saveEditor, copy = { copyText(it); model.status("copied") },
+                change = { value -> model.editor { it.copy(body = value) } }, addTemplate = model::editorTemplate,
+                extra = editorEntries(current, ui.archive.prompts.any { it.id == edit.base.id }, saved.size, variants.size, enabled,
+                    export = { exporting = true },
+                    refine = { model.refine(current) },
+                    regenerate = { model.regenerate(edit.base) }, compare = { model.show(Screen.COMPARE) },
+                    history = { revisions = true }, openVariant = { variantsOpen = true }, favorite = { model.favorite(edit.base) }))
+            Choice(l("Формат", "Format", "Формат"), edit.format.name, Format.entries, { it.name }, enabled = enabled, help = HelpTopic.FORMAT) { next -> model.editor { it.copy(format = next) } }
         }
-        if (edit.base.notes.isNotEmpty()) Panel {
-            Section(l("Итоги этапов", "Stage summaries", "Підсумки етапів"))
-            edit.base.notes.forEach { note ->
-                Text(note.stage.title.local(), fontWeight = FontWeight.SemiBold)
-                SelectionContainer { Text(note.summary) }
-            }
+        ResultCard(edit.base.copy(body = edit.body))
+        if (revisions) RevisionsDialog(saved, { revisions = false }) { revision ->
+            revisions = false
+            model.loadRevision(revision)
+        }
+        if (variantsOpen) VariantsDialog(variants, { variantsOpen = false }) { text, number -> variantsOpen = false; model.openVariant(edit.base, text, number) }
+        if (exporting) ExportDialog({ exporting = false }) { format ->
+            val name = edit.title.replace(Regex("[^\\p{L}\\p{N} _-]"), "_").take(70).ifBlank { "prompt" }
+            chooseFile(window, exportTitle, save = true, name = "$name.${format.extension}")?.let { model.exportPrompt(format, it) }
         }
     }
-    if (checking && edit != null) {
-        val score = remember(edit.body) { scorePrompt(edit.body) }
-        val hints = score.hints
-        val tidy = remember(edit.body, edit.format) { tidyPrompt(edit.body, edit.format) }
-        AlertDialog(onDismissRequest = { checking = false }, title = { Text(l("Локальная проверка", "Local check", "Локальна перевірка")) },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    ScoreSummary(score)
-                    if (hints.isEmpty()) Text(l("Явных пробелов не найдено.", "No obvious gaps found.", "Явних прогалин не знайдено."))
-                    hints.forEach { Text("• " + it.title.local()) }
-                    if (tidy != edit.body) Text(l("Можно убрать повторы и пустые строки", "Repeats and blank lines can be removed",
-                        "Можна прибрати повтори й порожні рядки") + " · ~${tokenEstimate(edit.body)} → ~${tokenEstimate(tidy)}")
-                }
-            },
-            confirmButton = { if (tidy != edit.body) TextButton(onClick = { model.tidyEditor(); checking = false }) { Text(l("Убрать лишнее", "Tidy up", "Прибрати зайве")) } },
-            dismissButton = { TextButton(onClick = { checking = false }) { Text(l("Закрыть", "Close", "Закрити")) } })
-    }
-    if (exporting && edit != null) {
-        val title = l("Экспорт", "Export", "Експорт")
-        AlertDialog(onDismissRequest = { exporting = false }, title = { Text(l("Формат файла", "File format", "Формат файлу")) }, text = {
-            Column {
-                listOf(Format.TEXT, Format.MARKDOWN, Format.JSON, Format.YAML, Format.XML).forEach { format ->
-                    TextButton(onClick = {
-                        exporting = false
-                        val name = edit.title.replace(Regex("[^\\p{L}\\p{N} _-]"), "_").take(70).ifBlank { "prompt" }
-                        chooseFile(window, title, save = true, name = "$name.${format.extension}")?.let { model.exportPrompt(format, it) }
-                    }) { Text(format.name) }
-                }
-            }
-        }, confirmButton = { TextButton(onClick = { exporting = false }) { Text(l("Отмена", "Cancel", "Скасувати")) } })
-    }
-    filling?.let { names ->
-        FillDialog(edit?.title.orEmpty(), names, { filling = null }, { values ->
-            runCatching { fillTemplate(edit?.body.orEmpty(), values) }.onSuccess { copyText(it); model.status("copied") }
-                .onFailure { model.status("text_limit") }
-            filling = null
-        }, l("Копировать результат", "Copy result", "Копіювати результат"))
-    }
-}
-
-@Composable
-fun FillDialog(title: String, variables: List<String>, dismiss: () -> Unit, apply: (Map<String, String>) -> Unit, action: String) {
-    var values by remember(variables) { mutableStateOf(List(variables.size) { "" }) }
-    AlertDialog(onDismissRequest = dismiss, properties = DialogProperties(dismissOnClickOutside = false),
-        title = { Text(l("Переменные шаблона", "Template variables", "Змінні шаблону")) },
-        text = {
-            Column(Modifier.heightIn(max = 460.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(title)
-                variables.forEachIndexed { index, name ->
-                    Field(values[index], { next -> values = values.toMutableList().also { it[index] = next } }, name, lines = 2, limit = MAX_TEMPLATE_VALUE)
-                }
-            }
-        },
-        confirmButton = { TextButton(onClick = { apply(variables.zip(values).toMap()) }, enabled = values.all { it.isNotBlank() }) { Text(action) } },
-        dismissButton = { TextButton(onClick = dismiss) { Text(l("Отмена", "Cancel", "Скасувати")) } })
 }
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -312,7 +150,7 @@ fun LibraryPane(ui: DesktopState, model: DesktopModel) {
         query.isBlank() || it.title.contains(query, true) || it.body.contains(query, true)
     }
     Page {
-        Heading(Screen.LIBRARY.title.local(), l("Готовые заготовки по категориям", "Starting points for different tasks", "Готові заготовки за категоріями"))
+        Heading(Screen.LIBRARY.title.local(), l("Готовые заготовки по категориям", "Starting points for different tasks", "Готові заготовки за категоріями"), help = HelpTopic.TEMPLATE)
         Panel {
             Field(query, { query = it }, l("Поиск шаблонов", "Search templates", "Пошук шаблонів"))
             TextButton(onClick = { editing = Template(title = "", body = "") }) { Text(l("Новый шаблон", "New template", "Новий шаблон")) }
@@ -339,7 +177,7 @@ fun LibraryPane(ui: DesktopState, model: DesktopModel) {
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Field(title, { title = it }, l("Название", "Title", "Назва"), limit = 120)
-                    Field(body, { body = it }, l("Текст шаблона", "Template text", "Текст шаблону"), lines = 6)
+                    Field(body, { body = it }, l("Текст шаблона", "Template text", "Текст шаблону"), lines = 6, help = HelpTopic.TEMPLATE)
                     Text(l("Для подстановки добавьте переменную, например {{аудитория}}.", "Use a variable such as {{audience}} for reusable text.",
                         "Для підстановки додайте змінну, наприклад {{аудиторія}}."), style = MaterialTheme.typography.bodySmall)
                 }
@@ -380,10 +218,7 @@ fun SettingsPane(ui: DesktopState, model: DesktopModel, window: Frame?) {
     Page {
         Heading(Screen.SETTINGS.title.local())
         Panel {
-            Section(l("AI-провайдер", "AI provider", "AI-провайдер"), l(
-                "Создайте личный ключ на openrouter.ai, сохраните его здесь, проверьте подключение и выберите модель. Ключ шифруется Windows DPAPI для вашей учётной записи и передаётся только выбранному провайдеру.",
-                "Create a personal key at openrouter.ai, save it here, check the connection and choose a model. The key is encrypted with Windows DPAPI for your account and sent only to the selected provider.",
-                "Створіть особистий ключ на openrouter.ai, збережіть його тут, перевірте підключення й виберіть модель. Ключ шифрується Windows DPAPI для вашого облікового запису й надсилається лише вибраному провайдеру."))
+            Section(l("AI-провайдер", "AI provider", "AI-провайдер"), help = HelpTopic.KEY)
             Choice(l("Подключение", "Connection", "Підключення"), provider.name, settings.providers, { it.name }, enabled = enabled) { chosen ->
                 model.configure { it.copy(activeProvider = chosen.id) }
             }
@@ -434,13 +269,13 @@ fun SettingsPane(ui: DesktopState, model: DesktopModel, window: Frame?) {
             }
             ExpertToggle(settings.expert) { expert -> model.configure { it.copy(expert = expert) } }
             var instructions by remember(settings.instructions) { mutableStateOf(settings.instructions) }
-            Field(instructions, { instructions = it }, l("Постоянные пользовательские инструкции", "Global prompt preferences", "Постійні користувацькі інструкції"), lines = 3, limit = 8000)
+            Field(instructions, { instructions = it }, l("Постоянные пользовательские инструкции", "Global prompt preferences", "Постійні користувацькі інструкції"), lines = 3, limit = 8000, help = HelpTopic.INSTRUCTIONS)
             TextButton(onClick = { model.configure { it.copy(instructions = instructions, options = ui.options) }; model.status("saved") }) {
                 Text(l("Сохранить инструкции и параметры студии", "Save preferences and studio options", "Зберегти інструкції та параметри студії"))
             }
         }
         Panel {
-            Section(l("Данные и конфиденциальность", "Data and privacy", "Дані та конфіденційність"))
+            Section(l("Данные и конфиденциальность", "Data and privacy", "Дані та конфіденційність"), help = HelpTopic.BACKUP)
             Text(l("Данные хранятся в папке профиля Windows. Резервная копия содержит тексты и настройки без ключей.",
                 "Data is stored in your Windows profile. Backups contain texts and settings without keys.",
                 "Дані зберігаються в профілі Windows. Резервна копія містить тексти й налаштування без ключів."))
@@ -465,7 +300,7 @@ fun ProjectsPane(ui: DesktopState, model: DesktopModel) {
         Heading(Screen.PROJECTS.title.local(), l(
             "Контекст и инструкции проекта добавляются к каждому запуску студии, а промпты сохраняются в его историю.",
             "A project's context and instructions are added to every studio run and its prompts go to its history.",
-            "Контекст та інструкції проєкту додаються до кожного запуску студії, а промпти зберігаються в його історію."))
+            "Контекст та інструкції проєкту додаються до кожного запуску студії, а промпти зберігаються в його історію."), help = HelpTopic.PROJECT)
         Button(onClick = { editing = Project(title = "") }) { Text(l("Новый проект", "New project", "Новий проєкт")) }
         if (ui.archive.projects.isEmpty()) Panel { Text(l("Проектов пока нет.", "No projects yet.", "Проєктів ще немає.")) }
         ui.archive.projects.forEach { project ->
@@ -497,7 +332,7 @@ fun ProjectsPane(ui: DesktopState, model: DesktopModel) {
             text = {
                 Column(Modifier.widthIn(min = 520.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Field(title, { title = it }, l("Название", "Title", "Назва"), limit = 120)
-                    Field(context, { context = it }, l("Контекст проекта", "Project context", "Контекст проєкту"), lines = 4, limit = 24_000)
+                    Field(context, { context = it }, l("Контекст проекта", "Project context", "Контекст проєкту"), lines = 4, limit = 24_000, help = HelpTopic.PROJECT)
                     Field(instructions, { instructions = it }, l("Инструкции проекта", "Project instructions", "Інструкції проєкту"), lines = 3, limit = 8000)
                 }
             },

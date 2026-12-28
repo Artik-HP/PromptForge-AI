@@ -23,7 +23,7 @@ fun MasterPane(ui: DesktopState, model: DesktopModel) {
         Heading(Screen.MASTER.title.local(), l(
             "Мастер-промпт — многоразовая инструкция для повторяющихся задач. Мета-промпт — инструкция, по которой нейросеть сама пишет промпты. Собирается на компьютере без AI и без расходов.",
             "A master prompt is a reusable instruction for recurring tasks. A meta prompt makes an AI model write prompts itself. Built on this computer, no AI and no cost.",
-            "Майстер-промпт — багаторазова інструкція для повторюваних завдань. Мета-промпт — інструкція, за якою нейромережа сама пише промпти. Збирається на комп’ютері без AI і без витрат."))
+            "Майстер-промпт — багаторазова інструкція для повторюваних завдань. Мета-промпт — інструкція, за якою нейромережа сама пише промпти. Збирається на комп’ютері без AI і без витрат."), help = HelpTopic.MASTER)
         Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
             Column(Modifier.weight(1f)) {
                 Panel {
@@ -95,7 +95,7 @@ fun AppPane(ui: DesktopState, model: DesktopModel) {
         Heading(Screen.APP.title.local(), l(
             "Промпт, по которому AI-агент создаст программу с нуля и доведёт её до нормальной версии: план, каркас, данные, функции, интерфейс, тесты и выпуск.",
             "A prompt that lets an AI agent build an app from scratch to a solid release: plan, skeleton, data, features, interface, tests and release.",
-            "Промпт, за яким AI-агент створить програму з нуля й доведе її до нормальної версії: план, каркас, дані, функції, інтерфейс, тести й випуск."))
+            "Промпт, за яким AI-агент створить програму з нуля й доведе її до нормальної версії: план, каркас, дані, функції, інтерфейс, тести й випуск."), help = HelpTopic.APP)
         Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(14.dp)) { AppForm(ui.app, model::app) }
             Column(Modifier.weight(1f)) {
@@ -114,7 +114,7 @@ fun AssistantPane(ui: DesktopState, model: DesktopModel) {
         Heading(Screen.ASSISTANT.title.local(), l(
             "Модель OpenRouter или вашего API отвечает на вопросы о промптах и предлагает готовые тексты.",
             "An OpenRouter or custom API model answers prompt questions and proposes ready texts.",
-            "Модель OpenRouter або вашого API відповідає на питання про промпти й пропонує готові тексти."))
+            "Модель OpenRouter або вашого API відповідає на питання про промпти й пропонує готові тексти."), help = HelpTopic.ASSISTANT)
         Panel {
             Section(l("Модель помощника", "Assistant model", "Модель помічника"))
             val current = provider.stageModels[Stage.ASSIST] ?: provider.model

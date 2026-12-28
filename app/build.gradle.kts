@@ -6,7 +6,7 @@ plugins {
     id("com.google.devtools.ksp")
 }
 
-val appVersion = "1.7.1"
+val appVersion = "2.0.0"
 
 android {
     namespace = "app.promptforge.studio"
@@ -15,7 +15,7 @@ android {
         applicationId = "app.promptforge.studio"
         minSdk = 26
         targetSdk = 36
-        versionCode = 11
+        versionCode = 12
         versionName = appVersion
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }

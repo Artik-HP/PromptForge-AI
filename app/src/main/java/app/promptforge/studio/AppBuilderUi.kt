@@ -16,40 +16,6 @@ fun builderScreen(mode: Mode): Screen? = when (mode) {
     else -> null
 }
 
-@Composable
-fun modeHelp() = l(
-    "Создание — из черновой идеи. Мастер-промпт — многоразовая инструкция с переменными {{…}}. Мета-промпт — инструкция, по которой нейросеть пишет промпты сама. Программа с нуля — промпт для AI-агента, который создаст приложение до нормальной версии. Цепочка — несколько промптов по шагам. Улучшение и оптимизация сохраняют требования. Аудит выдаёт ориентировочные оценки. Интервью задаёт вопросы перед генерацией.",
-    "Create starts from a rough idea. Master prompt builds a reusable instruction with {{…}} variables. Meta prompt makes a model write prompts itself. App from scratch writes a prompt for an AI agent that builds an app to a solid release. Chain splits work into step-by-step prompts. Improve and Optimize keep requirements. Audit returns heuristic scores. Interview asks before drafting.",
-    "Створення — з чернетки ідеї. Майстер-промпт — багаторазова інструкція зі змінними {{…}}. Мета-промпт — інструкція, за якою нейромережа пише промпти сама. Програма з нуля — промпт для AI-агента, що створить застосунок до нормальної версії. Ланцюжок — кілька промптів за кроками. Поліпшення й оптимізація зберігають вимоги. Аудит дає орієнтовні оцінки. Інтерв’ю ставить запитання перед створенням.")
-
-/** The local score with its basis, shown in the editor's offline check. */
-@Composable
-fun ScoreSummary(score: PromptScore) {
-    Text(l("Оценка без AI", "Local score", "Оцінка без AI") + ": ${score.total}/100", style = MaterialTheme.typography.titleMedium)
-    LinearProgressIndicator(progress = { score.total / 100f }, modifier = Modifier.fillMaxWidth())
-    Text(l("Слов", "Words", "Слів") + " ${score.words} · " + l("разделов", "sections", "розділів") + " ${score.sections} · " +
-        l("переменных", "variables", "змінних") + " ${score.variables}", style = MaterialTheme.typography.labelMedium)
-    Text(l("Считается по простым признакам без AI и расходов: это ориентир, а не оценка смысла.",
-        "Computed from simple signals with no AI and no cost: a guide, not a judgement of meaning.",
-        "Рахується за простими ознаками без AI та витрат: це орієнтир, а не оцінка змісту."),
-        style = MaterialTheme.typography.bodySmall)
-}
-
-/** Prompt kind and the two optional techniques; hidden for modes that return a report. */
-@Composable
-fun PromptShape(options: GenerationOptions, enabled: Boolean, change: (GenerationOptions) -> Unit) {
-    if (!options.mode.writesPrompt) return
-    val language = LocalLanguage.current
-    Choice(l("Вид промпта", "Prompt kind", "Вид промпту"), options.kind.title.local(), PromptKind.entries, { it.title[language] },
-        enabled = enabled) { change(options.copy(kind = it)) }
-    Toggle(l("Добавить примеры входа и ответа", "Add input and answer examples", "Додати приклади входу й відповіді"), options.examples, enabled) {
-        change(options.copy(examples = it))
-    }
-    Toggle(l("Добавить самопроверку перед ответом", "Add a self-check before answering", "Додати самоперевірку перед відповіддю"), options.selfCheck, enabled) {
-        change(options.copy(selfCheck = it))
-    }
-}
-
 /** Form and result of the "App from scratch" builder, shared by the Android and Windows screens. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable

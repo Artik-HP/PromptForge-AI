@@ -4,10 +4,13 @@ import app.promptforge.studio.*
 import com.sun.jna.platform.win32.Crypt32Util
 import kotlinx.serialization.KSerializer
 import kotlinx.serialization.Serializable
+import java.nio.channels.FileChannel
+import java.nio.channels.OverlappingFileLockException
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.Paths
 import java.nio.file.StandardCopyOption
+import java.nio.file.StandardOpenOption
 import java.security.MessageDigest
 
 /** Unsaved work: studio, editor, master prompt builder and assistant chat. Never part of a backup. */
@@ -34,6 +37,17 @@ fun defaultDataDirectory(): Path =
     System.getenv("APPDATA")?.takeIf { it.isNotBlank() }?.let { Paths.get(it, "PromptForge AI") }
         ?: Paths.get(System.getProperty("user.home"), ".promptforge")
 
+/** Held while the app runs. Two copies would overwrite each other's files, so the second one does not start. */
+fun lockDataDirectory(directory: Path = defaultDataDirectory()): AutoCloseable? {
+    val channel = try {
+        Files.createDirectories(directory)
+        FileChannel.open(directory.resolve("app.lock"), StandardOpenOption.CREATE, StandardOpenOption.WRITE)
+    } catch (_: java.io.IOException) { return AutoCloseable {} }
+    val lock = try { channel.tryLock() } catch (_: OverlappingFileLockException) { null } catch (_: java.io.IOException) { return channel }
+    if (lock == null) channel.close()
+    return if (lock == null) null else channel
+}
+
 /**
  * JSON files in the user's profile. Every write goes to a temporary file first and then
  * replaces the old one, so a crash leaves either the previous or the new version.
@@ -44,14 +58,20 @@ class DesktopStore(val directory: Path = defaultDataDirectory()) {
 
     /** The archive and whether a damaged file had to be set aside. */
     fun readArchive(): Pair<Archive, Boolean> = read(archiveFile, Archive.serializer(), ::Archive)
+    /** Only looks: unlike [readArchive] it never moves a file that another copy of the app may be using. */
+    fun readSettings(): Settings = wireJson.decodeFromString(Archive.serializer(), Files.readString(archiveFile)).settings
     fun readDrafts(): Pair<DesktopDrafts, Boolean> = read(draftsFile, DesktopDrafts.serializer(), ::DesktopDrafts)
     fun writeArchive(archive: Archive) = write(archiveFile, wireJson.encodeToString(Archive.serializer(), archive))
     fun writeDrafts(drafts: DesktopDrafts) = write(draftsFile,
         wireJson.encodeToString(DesktopDrafts.serializer(), drafts.copy(chat = drafts.chat.takeLast(MAX_CHAT_TURNS))))
 
+    /** Also removes damaged and temporary copies: they hold the same texts. */
     fun erase() {
-        Files.deleteIfExists(archiveFile)
-        Files.deleteIfExists(draftsFile)
+        if (!Files.isDirectory(directory)) return
+        val copies = Files.list(directory).use { files ->
+            files.filter { file -> listOf(archiveFile, draftsFile).any { file.fileName.toString().startsWith(it.fileName.toString()) } && Files.isRegularFile(file) }.toList()
+        }
+        copies.forEach { Files.deleteIfExists(it) }
     }
 
     private fun <T> read(file: Path, serializer: KSerializer<T>, empty: () -> T): Pair<T, Boolean> {

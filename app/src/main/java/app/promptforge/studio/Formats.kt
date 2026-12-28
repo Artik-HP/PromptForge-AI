@@ -203,6 +203,19 @@ fun parseObject(text: String): JsonObject {
 enum class DiffType { SAME, ADDED, REMOVED, CHANGED }
 data class DiffLine(val type: DiffType, val old: String = "", val new: String = "")
 
+/** Neighbouring lines of one type read as one block; blocks without any text say nothing to the reader. */
+fun diffBlocks(lines: List<DiffLine>): List<List<DiffLine>> {
+    val blocks = mutableListOf<MutableList<DiffLine>>()
+    lines.forEach { line ->
+        val blank = line.type != DiffType.CHANGED && line.old.isBlank() && line.new.isBlank()
+        val last = blocks.lastOrNull()
+        // An empty line does not split a block of added or removed text.
+        if (blank && line.type != DiffType.SAME) return@forEach
+        if (last != null && last.first().type == line.type && last.size < 60) last += line else blocks += mutableListOf(line)
+    }
+    return blocks.filter { block -> block.any { it.old.isNotBlank() || it.new.isNotBlank() } }
+}
+
 fun comparePrompts(before: String, after: String): List<DiffLine> {
     if (before == after) return listOf(DiffLine(DiffType.SAME, before, after))
     val old = if (before.isEmpty()) emptyList() else before.lines()

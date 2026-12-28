@@ -222,4 +222,19 @@ class DeviceTest {
             preferencesFile.delete()
         }
     }
+
+    /** Android compiles patterns with ICU, not with the JVM engine the unit tests use. */
+    @Test fun offlineEngineWorksWithTheDevicePatterns() {
+        val code = "def total(items):\n    result = 0\n    return result"
+        val source = "Привет! Найди, пожалуйста, ошибку в функции для 10 000 заказов, до 120 слов, без жаргона.\n\n$code"
+        val body = LocalEngine.run(GenerationInput(source, GenerationOptions(), ProviderProfile())).body
+        assertTrue(body, code in body && "10 000" in body)
+        assertTrue(body, "Привет" !in body && "пожалуйста" !in body)
+        assertTrue(lostFacts(source, body).isEmpty())
+        assertTrue(Issue.SECRET in assessPrompt("password: qwerty123").findings.map { it.issue })
+        assertTrue(Issue.SECRET !in assessPrompt("fun login(password: String)").findings.map { it.issue })
+        val started = System.nanoTime()
+        listOf("a1b2c3d4".repeat(5_000), "0.4821, ".repeat(5_000), "1 ".repeat(20_000)).forEach { extractFacts(it); assessPrompt(it) }
+        assertTrue((System.nanoTime() - started) / 1_000_000_000 < 30)
+    }
 }

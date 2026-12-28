@@ -86,7 +86,8 @@ enum class Stage(val title: Label, val role: String) {
     REVIEW(label("Проверка", "Review", "Перевірка"), "Critical Reviewer and Quality Controller"),
     FINAL(label("Результат", "Result", "Результат"), "Prompt Engineer, Model Adapter, Token Optimizer and Quality Controller"),
     QUESTIONS(label("Уточнения", "Questions", "Уточнення"), "Concept Analyst"),
-    ASSIST(label("Помощник", "Assistant", "Помічник"), "Prompt Engineering Assistant")
+    ASSIST(label("Помощник", "Assistant", "Помічник"), "Prompt Engineering Assistant"),
+    REPAIR(label("Исправление", "Repair", "Виправлення"), "Prompt Engineer and Quality Controller")
 }
 
 data class Preset(val name: String, val instruction: String)
@@ -156,8 +157,15 @@ data class GenerationOptions(
     val tokenEfficient: Boolean = true,
     val kind: PromptKind = PromptKind.AUTO,
     val examples: Boolean = false,
-    val selfCheck: Boolean = false
+    val selfCheck: Boolean = false,
+    /** Lets the engine spend one more request, within the same budget, on a result that failed the local check. */
+    val autoRepair: Boolean = true,
+    /** Lets a free run continue on another free model when the chosen one is overloaded. */
+    val spareModel: Boolean = false
 )
+
+/** Stages a user can give their own model; a repair always uses the model of the final stage. */
+val modelStages: List<Stage> = Stage.entries - Stage.REPAIR
 
 /** Modes whose result is a prompt (or prompts) rather than a report or a concept note. */
 val Mode.writesPrompt: Boolean get() = this != Mode.AUDIT && this != Mode.DEVELOP
@@ -245,7 +253,11 @@ data class Prompt(
     val revisions: List<Revision> = emptyList(),
     val notes: List<StageNote> = emptyList(),
     val generationOptions: GenerationOptions? = null,
-    val estimatedSavings: Int? = null
+    val estimatedSavings: Int? = null,
+    /** Result of the local check after generation with AI; older records have none. */
+    val check: ResultCheck? = null,
+    /** Repository material in the text; it follows the prompt so that every later run with AI asks for consent again. */
+    val repo: RepoAttachment? = null
 )
 
 fun GenerationOptions.sameInterviewScope(other: GenerationOptions): Boolean =

@@ -114,6 +114,61 @@ class DesktopTest {
         assertEquals(1, reopened.readArchive().first.prompts.size)
     }
 
+    @Test fun withoutAKeyThePromptIsBuiltOnThisComputer() {
+        val provider = Synthetic(free, "не должно понадобиться")
+        val model = DesktopModel(DesktopStore(directory), DesktopKeys(directory), scope) { _, _ -> provider }
+        waitFor(model) { it.ready }
+        assertFalse(model.ui.value.aiReady)
+
+        model.chooseLanguage(Language.RU)
+        model.finishOnboarding("Напиши письмо клиенту Анне о переносе встречи на 20 марта, до 120 слов")
+        waitFor(model) { it.archive.prompts.isNotEmpty() && !it.busy }
+        val prompt = model.ui.value.archive.prompts.single()
+        assertEquals(Screen.EDITOR, model.ui.value.screen)
+        assertTrue(prompt.body.contains("20 марта") && prompt.body.contains("120 слов"))
+        assertTrue(provider.requests.isEmpty())
+        assertTrue(model.ui.value.archive.usage.isEmpty())
+
+        model.show(Screen.STUDIO)
+        model.clarify()
+        assertTrue(model.ui.value.interview?.questions.orEmpty().isNotEmpty() || model.ui.value.status == "no_questions")
+    }
+
+    @Test fun missingCatalogIsLoadedAndAFreeModelChosen() {
+        DesktopKeys(directory).put(profile, fictionalKey)
+        val provider = Synthetic(free, "# Синтетический промпт\nОпиши вымышленный товар в трёх пунктах.")
+        val model = DesktopModel(DesktopStore(directory), DesktopKeys(directory), scope) { _, _ -> provider }
+        waitFor(model) { it.ready && it.hasKey }
+        model.concept("Опиши вымышленный товар в трёх пунктах")
+        model.show(Screen.STUDIO)
+        model.create(true)
+        waitFor(model) { it.archive.prompts.isNotEmpty() && !it.busy }
+        assertEquals(free.id, model.ui.value.archive.settings.provider.model)
+        assertNotNull(model.ui.value.archive.prompts.first().check)
+    }
+
+    @Test fun failedProviderOffersAnOfflineResult() {
+        DesktopKeys(directory).put(profile, fictionalKey)
+        val broken = object : AiProvider {
+            override suspend fun check() = Unit
+            override suspend fun models() = listOf(free)
+            override suspend fun complete(request: ChatRequest, onText: (String) -> Unit): Completion = throw ProviderError("network")
+        }
+        val model = DesktopModel(DesktopStore(directory), DesktopKeys(directory), scope) { _, _ -> broken }
+        waitFor(model) { it.ready && it.hasKey }
+        model.concept("Составь вымышленный план обучения на 4 недели")
+        model.show(Screen.STUDIO)
+        model.create(true)
+        waitFor(model) { it.failure != null && !it.busy }
+        assertEquals("network", model.ui.value.failure)
+        assertTrue(model.ui.value.concept.contains("4 недели"))
+
+        model.create(false)
+        waitFor(model) { it.archive.prompts.isNotEmpty() && !it.busy }
+        assertNull(model.ui.value.failure)
+        assertTrue(model.ui.value.archive.prompts.single().body.contains("4 недели"))
+    }
+
     @Test fun appBuilderDraftSurvivesARestartAndSavesPhasesAsAProject() {
         val model = DesktopModel(DesktopStore(directory), DesktopKeys(directory), scope) { _, _ -> Synthetic(free, "") }
         waitFor(model) { it.ready }
@@ -135,6 +190,21 @@ class DesktopTest {
         waitFor(reopened) { it.archive.prompts.size == 6 }
     }
 
+    @Test fun closingRightAfterSavingKeepsTheLatestArchive() {
+        val model = DesktopModel(DesktopStore(directory), DesktopKeys(directory), scope) { _, _ -> Synthetic(free, "") }
+        waitFor(model) { it.ready }
+        repeat(30) { number ->
+            model.configure { it.copy(instructions = "правило $number") }
+            if (number % 10 == 9) {
+                model.flush()
+                assertEquals("правило $number", DesktopStore(directory).readArchive().first.settings.instructions)
+            }
+        }
+        // Writes queued before the last flush must not bring back an older version.
+        Thread.sleep(300)
+        assertEquals("правило 29", DesktopStore(directory).readArchive().first.settings.instructions)
+    }
+
     @Test fun eraseRemovesWorkspaceDraftsAndKeysAfterConfirmation() {
         DesktopKeys(directory).put(profile, fictionalKey)
         DesktopStore(directory).writeArchive(Archive(prompts = listOf(Prompt(title = "Удаляемая запись", body = "x"))))
@@ -148,5 +218,97 @@ class DesktopTest {
         waitFor(model) { it.archive.prompts.isEmpty() && !it.hasKey }
         assertNull(DesktopKeys(directory).get(profile))
         assertTrue(DesktopStore(directory).readArchive().first.prompts.isEmpty())
+    }
+
+    @Test fun repositoryConsentFollowsThePromptThroughTheEditor() {
+        DesktopKeys(directory).put(profile, fictionalKey)
+        val provider = Synthetic(free, "# Задача\nИсправь сумму в корзине и проверь тестом.")
+        val model = DesktopModel(DesktopStore(directory), DesktopKeys(directory), scope) { _, _ -> provider }
+        waitFor(model) { it.ready && it.hasKey }
+        model.loadModels(false)
+        waitFor(model) { it.catalog.isNotEmpty() && !it.loadingModels }
+        model.chooseModel(null, free)
+        val attachment = RepoAttachment("owner/fictional", true, listOf("src/cart.ts"), 40)
+        model.repoBuild("# Задача\nИсправь сумму в корзине.", attachment)
+        waitFor(model) { it.editor != null }
+        model.refine(model.ui.value.editor!!.base)
+        waitFor(model) { it.concept.isNotBlank() }
+        assertEquals(attachment, model.ui.value.repoAttachment)
+        assertFalse("the chosen mode stays", model.ui.value.auto)
+        model.prepare(false)
+        waitFor(model) { it.repoConsent != null }
+        assertEquals("nothing leaves before the consent", 0, provider.requests.size)
+        model.dismissRepoConsent()
+
+        model.assistInput("Что улучшить?")
+        model.assistContext(AssistContext.EDITOR)
+        model.askAssistant()
+        waitFor(model) { it.assistConsent != null }
+        assertEquals(0, provider.requests.size)
+    }
+
+    @Test fun retryRepeatsTheFailedStage() {
+        DesktopKeys(directory).put(profile, fictionalKey)
+        var broken = true
+        val requests = mutableListOf<ChatRequest>()
+        val provider = object : AiProvider {
+            override suspend fun check() = Unit
+            override suspend fun models() = listOf(free)
+            override suspend fun complete(request: ChatRequest, onText: (String) -> Unit): Completion {
+                requests += request
+                if (broken) throw ProviderError("network")
+                return Completion("1. Для кого текст?\n2. Какой объём?", request.model.id, 5, 5, BigDecimal.ZERO)
+            }
+        }
+        val model = DesktopModel(DesktopStore(directory), DesktopKeys(directory), scope) { _, _ -> provider }
+        waitFor(model) { it.ready && it.hasKey }
+        model.loadModels(false)
+        waitFor(model) { it.catalog.isNotEmpty() && !it.loadingModels }
+        model.chooseModel(null, free)
+        model.show(Screen.STUDIO)
+        model.concept("Напиши вымышленный отчёт")
+        model.askQuestions()
+        waitFor(model) { it.failure != null && !it.busy }
+        broken = false
+        val asked = requests.first().system
+        model.retry()
+        waitFor(model) { !it.busy && it.failure == null && requests.last().system == asked && requests.size > 1 && it.interview != null }
+        assertTrue("no prompt was created instead of questions", model.ui.value.archive.prompts.isEmpty())
+    }
+
+    @Test fun firstRunStaysOpenWhileItConnects() {
+        val state = DesktopState(ready = true)
+        assertTrue(state.firstRun)
+        assertTrue(state.copy(hasKey = true, onboarding = true).firstRun)
+        assertFalse(state.copy(hasKey = true).firstRun)
+    }
+
+    @Test fun earlierVersionAsksBeforeReplacingEdits() {
+        val prompt = Prompt(title = "Запись", body = "Новый текст", revisions = listOf(Revision(body = "Старый текст")))
+        DesktopStore(directory).writeArchive(Archive(prompts = listOf(prompt)))
+        val model = DesktopModel(DesktopStore(directory), DesktopKeys(directory), scope)
+        waitFor(model) { it.ready }
+        model.openEditor(prompt)
+        waitFor(model) { it.editor != null }
+        model.editor { it.copy(body = "Моя правка") }
+        model.loadRevision(prompt.revisions.first())
+        assertEquals("Моя правка", model.ui.value.editor!!.body)
+        model.ui.value.confirm!!.accept()
+        assertEquals("Старый текст", model.ui.value.editor!!.body)
+    }
+
+    @Test fun eraseRemovesDamagedCopiesAndSecondCopyDoesNotStart() {
+        val store = DesktopStore(directory)
+        store.writeArchive(Archive(prompts = listOf(Prompt(title = "a", body = "b"))))
+        Files.writeString(directory.resolve("workspace.json.corrupt-1"), "{ private")
+        Files.writeString(directory.resolve("drafts.json.tmp"), "{ private")
+        Files.writeString(directory.resolve("notes.txt"), "другой файл")
+        store.erase()
+        assertEquals(listOf("notes.txt"), Files.list(directory).use { files -> files.map { it.fileName.toString() }.toList() })
+
+        val lock = lockDataDirectory(directory)!!
+        assertNull(lockDataDirectory(directory))
+        lock.close()
+        lockDataDirectory(directory)!!.close()
     }
 }

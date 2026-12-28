@@ -22,8 +22,20 @@ import java.awt.datatransfer.StringSelection
 import java.nio.file.Path
 import java.nio.file.Paths
 import javax.imageio.ImageIO
+import javax.swing.JOptionPane
 
-fun main() = application {
+fun main() {
+    val lock = lockDataDirectory()
+    if (lock == null) {
+        val language = runCatching { DesktopStore().readSettings().language }.getOrDefault(Language.RU)
+        JOptionPane.showMessageDialog(null, label("PromptForge AI уже запущен. Откройте его окно на панели задач.", "PromptForge AI is already running. Open its window from the taskbar.",
+            "PromptForge AI уже запущено. Відкрийте його вікно на панелі завдань.")[language], "PromptForge AI", JOptionPane.INFORMATION_MESSAGE)
+        return
+    }
+    lock.use { launchWindow() }
+}
+
+private fun launchWindow() = application {
     val model = remember { DesktopModel() }
     val icon = remember {
         Thread.currentThread().contextClassLoader.getResourceAsStream("icon.png")
@@ -50,9 +62,8 @@ private val dark = darkColorScheme(
     onSurface = Color(0xFFF1EBFA), onSurfaceVariant = Color(0xFFC6BFD4), outlineVariant = Color(0xFF484354)
 )
 
-/** Screens of the Windows app. Comparison and help stay Android-only for now. */
-val desktopScreens = listOf(Screen.HOME, Screen.STUDIO, Screen.EDITOR, Screen.HISTORY, Screen.LIBRARY, Screen.PROJECTS, Screen.TOOLS,
-    Screen.REPO, Screen.APP, Screen.MASTER, Screen.ASSISTANT, Screen.ANALYTICS, Screen.SETTINGS)
+/** Screens of the Windows app: the same set as on Android. */
+val desktopScreens = Screen.entries.toList()
 val desktopTools = toolScreens.filter { it in desktopScreens }
 
 fun copyText(text: String) = Toolkit.getDefaultToolkit().systemClipboard.setContents(StringSelection(text), null)
@@ -78,7 +89,10 @@ fun DesktopApp(model: DesktopModel, window: Frame? = null) {
                 messages.showSnackbar((errorLabels[code] ?: errorLabels.getValue("operation_error"))[language])
                 if (model.ui.value.status == code) model.status(null)
             }
-            Scaffold(snackbarHost = { SnackbarHost(messages) }) { padding ->
+            Scaffold(snackbarHost = {
+                // The studio keeps its main button at the bottom: a message must not cover it.
+                SnackbarHost(messages, Modifier.padding(bottom = if (ui.screen == Screen.STUDIO) 88.dp else 0.dp))
+            }) { padding ->
                 Row(Modifier.padding(padding).fillMaxSize().background(MaterialTheme.colorScheme.background)) {
                     NavigationRail(containerColor = MaterialTheme.colorScheme.surfaceContainer, header = {
                         Glyph("spark", MaterialTheme.colorScheme.primary, Modifier.padding(top = 12.dp, bottom = 8.dp).size(28.dp))
@@ -106,9 +120,9 @@ fun DesktopApp(model: DesktopModel, window: Frame? = null) {
                             if (!ui.ready) CircularProgressIndicator(Modifier.padding(40.dp))
                             else Box(Modifier.widthIn(max = 1040.dp).fillMaxSize()) {
                                 when (ui.screen) {
-                                    Screen.HOME -> if (!ui.archive.settings.onboarded && ui.archive.prompts.isEmpty() && !ui.hasKey)
+                                    Screen.HOME -> if (ui.firstRun)
                                         Onboarding(ui.hasKey && ui.catalog.isNotEmpty(), ui.loadingModels,
-                                            { language -> model.configure { it.copy(language = language) } }, model::connectOpenRouter, model::finishOnboarding)
+                                            { model.chooseLanguage(it) }, model::connectOpenRouter, model::finishOnboarding)
                                     else HomeContent(ui.concept, model::home) { model.show(Screen.STUDIO) }
                                     Screen.EDITOR -> EditorPane(ui, model, window)
                                     Screen.HISTORY, Screen.LIBRARY, Screen.PROJECTS -> Column(Modifier.fillMaxSize()) {
@@ -127,8 +141,10 @@ fun DesktopApp(model: DesktopModel, window: Frame? = null) {
                                     Screen.APP -> AppPane(ui, model)
                                     Screen.ASSISTANT -> AssistantPane(ui, model)
                                     Screen.ANALYTICS -> AnalyticsPane(ui)
+                                    Screen.COMPARE -> CompareContent(ui.editor?.let { it.base.copy(title = it.title, body = it.body, format = it.format) }, ui.archive, model::show)
+                                    Screen.HELP -> HelpContent(model::show)
                                     Screen.SETTINGS -> SettingsPane(ui, model, window)
-                                    else -> StudioPane(ui, model)
+                                    Screen.STUDIO -> StudioPane(ui, model)
                                 }
                             }
                         }
@@ -150,7 +166,7 @@ private fun Dialogs(ui: DesktopState, model: DesktopModel) {
             l("Провайдер получит исходный текст и параметры.", "The provider will receive the source and settings.", "Провайдер отримає вихідний текст і параметри.") +
                 "\n\n${plan.input.profile.name} · " + l("бюджет", "budget", "бюджет") + " ${usd(plan.budget)}\n" +
                 l("Оценка расхода", "Estimated spend", "Оцінка витрат") + " ≈ ${usd(proposal.estimate)}\n" +
-                plan.stages.joinToString("\n") { "${it.stage.title[language]} · ${it.model.id}" },
+                plan.stages.joinToString("\n") { "${it.stage.title[language]} · ${it.model.id}" } + repairNote(plan),
             l("Разрешить этот запуск", "Authorize this run", "Дозволити цей запуск"), model::dismissProposal, model::approve)
     }
     ui.assistProposal?.let { plan ->
@@ -163,13 +179,19 @@ private fun Dialogs(ui: DesktopState, model: DesktopModel) {
             l("Разрешить этот вопрос", "Authorize this question", "Дозволити це питання"), model::dismissAssist, model::approveAssist)
     }
     ui.repoConsent?.let { proposal ->
-        ui.repoAttachment?.let { attachment ->
+        proposal.plan.input.repo?.let { attachment ->
             RepoConsentDialog(attachment, proposal.plan.input.profile.name,
                 proposal.estimate.setScale(6, java.math.RoundingMode.UP).stripTrailingZeros().toPlainString(),
                 model::dismissRepoConsent, model::approveRepo)
         }
     }
+    ui.assistConsent?.let { plan ->
+        plan.repo?.let { attachment ->
+            RepoConsentDialog(attachment, plan.profile.name, plan.estimate.setScale(6, java.math.RoundingMode.UP).stripTrailingZeros().toPlainString(),
+                model::dismissAssistConsent, model::approveAssistRepo)
+        }
+    }
     ui.confirm?.let { Confirm(it.title[language], it.body[language], it.action[language], model::dismissConfirm, model::acceptConfirm) }
-    ui.fill?.let { (template, variables) -> FillDialog(template.title, variables, model::dismissFill, model::applyFill,
-        l("Подставить в студию", "Apply to studio", "Підставити в студію")) }
+    ui.fill?.let { (template, variables) -> VariablesDialog(template.title, template.body, variables,
+        l("Подставить в студию", "Apply to studio", "Підставити в студію"), model::dismissFill, model::applyFill) }
 }

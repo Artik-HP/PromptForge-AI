@@ -6,6 +6,13 @@ import org.snakeyaml.engine.v2.api.Load
 import org.snakeyaml.engine.v2.api.LoadSettings
 
 class FormatsTest {
+    @Test fun neighbouringChangesFormOneBlock() {
+        val blocks = diffBlocks(comparePrompts("Первая\nПоследняя", "Первая\nНовая\n\nЕщё одна\nПоследняя"))
+        assertEquals(listOf(DiffType.SAME, DiffType.ADDED, DiffType.SAME), blocks.map { it.first().type })
+        assertEquals(listOf("Новая", "Ещё одна"), blocks[1].map { it.new })
+        assertTrue(diffBlocks(comparePrompts("", "")).isEmpty())
+    }
+
     @Test fun jsonYamlAndXmlRoundTripUserPunctuation() {
         val source = "слово: \n<test>& \"value\""
         val json = PromptFiles.render(source, Format.JSON)

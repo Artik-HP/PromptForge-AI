@@ -34,7 +34,9 @@ data class AssistPlan(
     val creativity: Float,
     val budget: BigDecimal,
     val paid: Boolean,
-    val estimate: BigDecimal = BigDecimal.ZERO
+    val estimate: BigDecimal = BigDecimal.ZERO,
+    /** Repository material in [contextText]; the question is sent only after its own consent. */
+    val repo: RepoAttachment? = null
 )
 
 /** One-request prompt engineering assistant. Uses the same pricing rules as generation. */

@@ -115,6 +115,9 @@ class AssistantTest {
         assertNull(proposedPrompt("```\none\n```\n```\ntwo\n```"))
         assertNull(proposedPrompt("No code here"))
         assertEquals("Мастер-промпт: X", titleOf("\n```\n# Мастер-промпт: X\nbody"))
+        assertEquals("Напиши письмо клиенту Анне о переносе встречи с 14 на 20 марта, вежливо",
+            titleOf("Напиши письмо клиенту Анне о переносе встречи с 14 на 20 марта, вежливо, до 120 слов"))
+        assertEquals(72, titleOf("а".repeat(200)).length)
     }
 
     @Test fun masterModeAsksForAReusablePrompt() = runTest {

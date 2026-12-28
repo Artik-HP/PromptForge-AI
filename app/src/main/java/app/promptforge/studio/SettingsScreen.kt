@@ -28,10 +28,7 @@ fun SettingsScreen(ui: UiState, model: StudioViewModel, export: () -> Unit, rest
     Page {
         Heading(Screen.SETTINGS.title.local())
         Panel {
-            Section(l("AI-провайдер", "AI provider", "AI-провайдер"),
-                l("OpenRouter принимает личный API-ключ. Собственный HTTPS-сервер должен поддерживать модели и chat/completions в формате OpenAI. Текст получает выбранный провайдер; ключ передаётся только этому серверу.",
-                    "OpenRouter uses a personal API key. A custom HTTPS server must support OpenAI-style models and chat completions. The selected provider receives your text and key.",
-                    "OpenRouter приймає особистий API-ключ. Власний HTTPS-сервер має підтримувати моделі й chat/completions у форматі OpenAI. Текст і ключ отримує вибраний провайдер."))
+            Section(l("AI-провайдер", "AI provider", "AI-провайдер"), help = HelpTopic.KEY)
             Choice(l("Подключение", "Connection", "Підключення"), provider.name, settings.providers, { it.name }, enabled = enabled) { chosen ->
                 model.configure { it.copy(activeProvider = chosen.id) }
             }
@@ -119,7 +116,7 @@ fun SettingsScreen(ui: UiState, model: StudioViewModel, export: () -> Unit, rest
                 }
                 if (overrides) {
                     val default = l("По умолчанию", "Default", "Типова")
-                    Stage.entries.forEach { stage ->
+                    modelStages.forEach { stage ->
                         Choice(stage.title[lang], provider.stageModels[stage] ?: default, listOf(null) + filtered,
                             { it?.id ?: default }, enabled = enabled, itemNote = { it?.let(::priceLabel).orEmpty() }) { item ->
                             model.configure { current ->
@@ -142,7 +139,7 @@ fun SettingsScreen(ui: UiState, model: StudioViewModel, export: () -> Unit, rest
             ExpertToggle(settings.expert) { expert -> model.configure { it.copy(expert = expert) } }
             var instructions by remember(settings.instructions) { mutableStateOf(settings.instructions) }
             Field(instructions, { instructions = it }, l("Постоянные пользовательские инструкции", "Global prompt preferences", "Постійні користувацькі інструкції"),
-                lines = 3, limit = 8000)
+                lines = 3, limit = 8000, help = HelpTopic.INSTRUCTIONS)
             TextButton(onClick = { model.configure { it.copy(instructions = instructions) }; model.status("saved") },
                 enabled = instructions != settings.instructions) { Text(l("Сохранить инструкции", "Save preferences", "Зберегти інструкції")) }
             TextButton(onClick = { categoryDialog = CustomCategory(title = "", instructions = "") }) {
@@ -158,7 +155,7 @@ fun SettingsScreen(ui: UiState, model: StudioViewModel, export: () -> Unit, rest
             }
         }
         Panel {
-            Section(l("Данные и конфиденциальность", "Data and privacy", "Дані та конфіденційність"))
+            Section(l("Данные и конфиденциальность", "Data and privacy", "Дані та конфіденційність"), help = HelpTopic.BACKUP)
             Text(l("Данные студии хранятся на устройстве. Резервная копия содержит полные тексты и настройки. Ключи хранятся отдельно в защищённом хранилище.",
                 "Studio data stays on the device. Backups include full text and settings. Keys are held separately in protected storage.",
                 "Дані студії зберігаються на пристрої. Резервна копія містить повні тексти й налаштування. Ключі зберігаються окремо в захищеному сховищі."))
@@ -208,62 +205,5 @@ fun SettingsScreen(ui: UiState, model: StudioViewModel, export: () -> Unit, rest
     categoryDelete?.let { category ->
         Confirm(l("Удалить категорию?", "Delete category?", "Видалити категорію?"), category.title,
             l("Удалить", "Delete", "Видалити"), { categoryDelete = null }) { model.delete("category", category.id); categoryDelete = null }
-    }
-}
-
-@Composable
-fun HelpScreen() {
-    val language = LocalLanguage.current
-    val chapters = listOf(
-        label("Первый запуск", "First run", "Перший запуск") to label(
-            "Первый запуск проходит в три шага: язык, ключ OpenRouter (или «Работать без AI») и первый промпт. После «Подключить» приложение само проверяет ключ и выбирает бесплатную модель. Внизу пять разделов: Главная, Студия, Редактор, Библиотека (история, шаблоны, проекты) и Инструменты. Шестерёнка вверху открывает настройки. В студии опишите задачу своими словами: режим приложение подберёт само и объяснит выбор одной строкой, а кнопка «Сменить» позволяет выбрать другой. Остальные параметры — в «Дополнительно» или в «Экспертном виде» в настройках.",
-            "The first run has three steps: language, an OpenRouter key (or Work without AI) and your first prompt. Connect checks the key and picks a free model for you. Five sections sit at the bottom: Home, Studio, Editor, Library (history, templates, projects) and Tools; the gear opens Settings. In the studio describe the task in your own words: the app picks the mode, explains it in one line and lets you change it. Other options are under More options or in Expert view in Settings.",
-            "Перший запуск має три кроки: мова, ключ OpenRouter (або «Працювати без AI») і перший промпт. «Підключити» перевіряє ключ і вибирає безплатну модель. Унизу п’ять розділів: Головна, Студія, Редактор, Бібліотека (історія, шаблони, проєкти) та Інструменти; шестерня відкриває налаштування. У студії опишіть завдання своїми словами: режим застосунок добере сам і пояснить вибір одним рядком, а «Змінити» дає вибрати інший. Інші параметри — у «Додатково» або в «Експертному вигляді»."),
-        label("GitHub-репозитории", "GitHub repositories", "GitHub-репозиторії") to label(
-            "«Задача в репозитории» (Главная или Инструменты) читает репозиторий GitHub и собирает промпт для агента. Публичный репозиторий читается без токена, для приватного нужен fine-grained токен только на чтение (Contents и Metadata). Карта строится на устройстве и привязана к коммиту; при новых коммитах она помечается «устарела». Агенту промпт даёт пути к файлам, чат-модели — выбранные фрагменты кода. «Собрать без AI» ничего не отправляет. «Улучшить с AI» сначала показывает, какие файлы и сколько токенов уйдут провайдеру.",
-            "Repository task (Home or Tools) reads a GitHub repository and builds a prompt for an agent. A public repository needs no token; a private one needs a read-only fine-grained token (Contents and Metadata). The map is built on the device and tied to a commit; new commits mark it out of date. An agent gets file paths, a chat model gets the selected code. Build without AI sends nothing. Improve with AI first shows which files and how many tokens go to the provider.",
-            "«Завдання в репозиторії» (Головна або Інструменти) читає репозиторій GitHub і збирає промпт для агента. Публічний репозиторій читається без токена, для приватного потрібен fine-grained токен лише на читання (Contents і Metadata). Карта будується на пристрої й прив’язана до коміту; нові коміти позначають її застарілою. Агенту промпт дає шляхи до файлів, чат-моделі — вибрані фрагменти коду. «Зібрати без AI» нічого не надсилає. «Поліпшити з AI» спершу показує, які файли й скільки токенів підуть провайдеру."),
-        label("Глубина и агенты", "Depth and agents", "Глибина й агенти") to label(
-            "Базовая и стандартная глубина объединяют аналитика, разработчика концепции, инженера промптов, адаптера, редактора и оптимизатора в одном запросе. Расширенная добавляет анализ. Глубокая строит и проверяет черновик. Максимальная выделяет анализ, черновик, критику и итог в отдельные запросы. Повышайте глубину при неоднозначной задаче и проверяйте бюджет.",
-            "Basic and Standard combine the roles in one request. Advanced adds concept analysis. Deep drafts and reviews. Maximum isolates analysis, draft, critique and final output. Use deeper processing for ambiguous tasks and check the budget.",
-            "Базова й стандартна об'єднують ролі в одному запиті. Розширена додає аналіз. Глибока готує й перевіряє чернетку. Максимальна розділяє аналіз, чернетку, перевірку та результат. Перевіряйте бюджет."),
-        label("Токены, стоимость и остановка", "Tokens, costs and cancellation", "Токени, вартість і скасування") to label(
-            "Счётчик в редакторе даёт грубую оценку. API ограничивает размер ответа каждого этапа, а приложение отдельно проверяет строгую длину готового документа, включая разметку. $0 подходит для бесплатных тарифов OpenRouter. Платный запуск требует подтверждения. Отмена прерывает соединение, а провайдер может учесть уже обработанные токены.",
-            "The editor shows a rough estimate. The API caps each response and the client separately checks the document size, including markup. $0 permits free OpenRouter rates. Paid runs require approval. Canceled calls may still incur usage for processed tokens.",
-            "Редактор показує приблизну оцінку. API обмежує відповіді, а застосунок окремо перевіряє довжину з розміткою. $0 дозволяє безплатні тарифи OpenRouter. Платні запуски потребують згоди. Провайдер може врахувати вже оброблені токени після скасування."),
-        label("Редактор и автономная работа", "Editing and offline work", "Редагування й автономна робота") to label(
-            "Редактор, история, сравнение, встроенные шаблоны, проекты, файлы и локальная статистика работают без подключения. Для генерации, проверки ключа и каталога требуется сеть. В редакторе можно восстановить предыдущий текст и сохранить его как новую редакцию. Там же есть проверка без AI, заполнение переменных {{…}} с копированием и отправка в другое приложение. Чтобы перенести текст в студию, выберите PromptForge в меню «Поделиться» или в меню выделенного текста.",
-            "Editing, history, diff, templates, projects, files and local statistics work offline. Generation, key checks and catalog refresh use the network. In the editor, load a previous revision and save it as a new revision. The editor also offers a check without AI, filling {{…}} variables into a copy, and sharing. To bring text into the studio, choose PromptForge in the Share menu or the text selection menu.",
-            "Редактор, історія, порівняння, шаблони, проєкти, файли й локальна статистика працюють автономно. Мережа потрібна для генерації, перевірки ключа та каталогу. Попередню редакцію можна завантажити й зберегти як нову. Там є перевірка без AI, заповнення змінних {{…}} з копіюванням і надсилання в інший застосунок. Щоб перенести текст у студію, виберіть PromptForge у меню «Поділитися» або в меню виділеного тексту."),
-        label("Мастер-промпты и AI-помощник", "Master prompts and the AI assistant", "Майстер-промпти та AI-помічник") to label(
-            "Мастер-промпт — многоразовая инструкция: роль, цель, правила, порядок работы, переменные {{…}}, формат и проверки. Конструктор в разделе «Инструменты» собирает его без AI; режим «Мастер-промпт» в студии строит его моделью. AI-помощник отвечает на вопросы о промптах моделью OpenRouter или вашего API. Модель помощника выбирается отдельно, бесплатные модели работают при бюджете $0, платные спрашивают разрешение перед каждым вопросом. Предложенный промпт можно открыть в редакторе или студии.",
-            "A master prompt is a reusable instruction: role, mission, rules, workflow, {{…}} variables, output format and checks. The builder under Tools assembles one without AI; the studio's Master prompt mode drafts one with a model. The AI assistant answers prompt questions with an OpenRouter or custom API model. Its model is chosen separately; free models work with a $0 budget and paid ones ask before every question. Open a proposed prompt in the editor or studio.",
-            "Майстер-промпт — багаторазова інструкція: роль, мета, правила, порядок роботи, змінні {{…}}, формат і перевірки. Конструктор у розділі «Інструменти» збирає його без AI; режим «Майстер-промпт» у студії будує його моделлю. AI-помічник відповідає на питання про промпти моделлю OpenRouter або вашого API. Модель помічника вибирається окремо, безплатні працюють за бюджету $0, платні питають дозвіл перед кожним питанням. Запропонований промпт можна відкрити в редакторі чи студії."),
-        label("Мета-промпты, цепочки и виды промптов", "Meta prompts, chains and prompt kinds", "Мета-промпти, ланцюжки та види промптів") to label(
-            "Мета-промпт — инструкция, по которой нейросеть сама пишет промпты для целого класса задач. Его можно собрать без AI на экране «Мастер и мета» или построить моделью в режиме «Мета-промпт». Режим «Цепочка» делит работу на 2–8 промптов, где каждый шаг получает результат предыдущего как {{previous}}. «Вид промпта» в студии добавляет правила нужного вида: системный, для агента, для кода, изображение, исследование, извлечение данных, текст или диалог. Переключатели «примеры» и «самопроверка» добавляют в результат образцы и список проверки перед ответом.",
-            "A meta prompt makes a model write prompts for a whole class of tasks. Build one without AI on the Master & meta screen or with a model in Meta prompt mode. Chain mode splits work into 2–8 prompts where each step receives the previous result as {{previous}}. Prompt kind in the studio adds the conventions of a system, agent, coding, image, research, extraction, writing or conversation prompt. The examples and self-check switches add samples and a pre-answer checklist.",
-            "Мета-промпт — інструкція, за якою нейромережа сама пише промпти для цілого класу завдань. Його можна зібрати без AI на екрані «Майстер і мета» або побудувати моделлю в режимі «Мета-промпт». Режим «Ланцюжок» ділить роботу на 2–8 промптів, де кожен крок отримує результат попереднього як {{previous}}. «Вид промпту» в студії додає правила потрібного виду: системний, для агента, для коду, зображення, дослідження, витягування даних, текст або діалог. Перемикачі «приклади» й «самоперевірка» додають зразки та список перевірки перед відповіддю."),
-        label("Программа с нуля", "App from scratch", "Програма з нуля") to label(
-            "Экран «Программа с нуля» собирает без AI промпт для Claude Code, Codex, Cursor, Copilot или чат-модели: агент создаёт программу в пустом репозитории и проходит этапы — план, каркас, данные, функции, интерфейс, надёжность, тесты и выпуск. Уровень «Прототип», «Нормальная версия» или «Промышленная» определяет число этапов. Результат бывает одним промптом или отдельным промптом на каждый этап; «Сохранить этапы» создаёт проект и записывает промпты в историю. Пустые поля становятся пометками [PLACEHOLDER: …], которые «Проверить без AI» в редакторе покажет до отправки агенту.",
-            "The App from scratch screen builds, without AI, a prompt for Claude Code, Codex, Cursor, Copilot or a chat model: the agent creates the app in an empty repository and works through plan, skeleton, data, features, interface, reliability, tests and release. The Prototype, Solid release or Production level sets the number of phases. The result is one prompt or a prompt per phase; Save phases creates a project and stores the prompts in history. Empty fields become [PLACEHOLDER: …] markers that the editor's offline check lists before you send the prompt.",
-            "Екран «Програма з нуля» збирає без AI промпт для Claude Code, Codex, Cursor, Copilot або чат-моделі: агент створює програму в порожньому репозиторії й проходить етапи — план, каркас, дані, функції, інтерфейс, надійність, тести й випуск. Рівень «Прототип», «Нормальна версія» або «Промислова» визначає кількість етапів. Результат — один промпт або окремий промпт на кожен етап; «Зберегти етапи» створює проєкт і записує промпти в історію. Порожні поля стають позначками [PLACEHOLDER: …], які «Перевірити без AI» в редакторі покаже до надсилання агенту."),
-        label("Практика Prompt Engineering", "Prompt engineering practice", "Практика Prompt Engineering") to label(
-            "Черновик: «Сделай отчёт по продажам». Рабочий промпт: «Ты аналитик магазина. По CSV с полями date, category, revenue посчитай месячную выручку по категориям. Пропуски пометь отдельно. Выведи таблицу month, category, revenue и проверь совпадение общей суммы с исходными строками». Сравните результаты обоих промптов на одном наборе данных. Добавляйте только требования, которые сможете проверить.",
-            "Rough idea: “Make a sales report.” Better prompt: “Act as a retail analyst. Use the CSV fields date, category and revenue to compute monthly revenue by category. Report missing values separately. Return month, category and revenue, and reconcile totals to the input rows.” Compare both prompts on the same sample.",
-            "Чернетка: «Зроби звіт про продажі». Робочий промпт: «Ти аналітик магазину. За CSV із date, category і revenue порахуй місячний дохід за категоріями. Вкажи пропуски окремо. Поверни таблицю month, category, revenue і звір підсумок із вхідними рядками». Порівняй результати на одному наборі даних."),
-        label("Контекст и проверка", "Context and verification", "Контекст і перевірка") to label(
-            "Сначала задайте цель, данные и формат результата. Добавьте ограничения и конкретные проверки. Для длинной задачи используйте проект и интервью. Аудит даёт ориентировочную оценку. Проверьте критичные утверждения на реальных примерах и держите чувствительные данные вне текста онлайн-запросов.",
-            "Start with a goal, inputs and output shape. Add constraints and concrete checks. Use projects and Interview for longer tasks. Audit scores are heuristic. Verify important claims against real examples and keep sensitive data out of online requests.",
-            "Спочатку визначте мету, дані й формат. Додайте обмеження та конкретні перевірки. Для довгих завдань використовуйте проєкти й Інтерв’ю. Аудит дає орієнтовні оцінки. Перевіряйте критичні твердження й не передавайте чутливі дані онлайн.")
-    )
-    Page {
-        Heading(Screen.HELP.title.local(), l("Работа в студии и практические примеры", "Studio workflow and practical examples", "Робота у студії та практичні приклади"))
-        chapters.forEach { (title, paragraph) ->
-            var open by remember { mutableStateOf(false) }
-            Panel {
-                TextButton(onClick = { open = !open }) { Text(title[language] + if (open) "  −" else "  +") }
-                if (open) Text(paragraph[language], style = MaterialTheme.typography.bodyMedium)
-            }
-        }
     }
 }

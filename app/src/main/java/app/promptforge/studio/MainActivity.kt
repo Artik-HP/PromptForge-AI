@@ -152,7 +152,8 @@ private fun ForgeApp(ui: UiState, repo: RepoState, model: StudioViewModel) {
                             Section.entries.forEach { section ->
                                 NavigationBarItem(selected = ui.screen.section == section, onClick = { model.show(section.home) },
                                     icon = { Glyph(section.home.name, LocalContentColor.current, Modifier.size(21.dp)) },
-                                    label = { Text(section.title.local(), maxLines = 1) })
+                                    label = { Text(section.title.local(), maxLines = 1, softWrap = false,
+                                        style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 0.sp)) })
                             }
                         }
                     },
@@ -177,9 +178,9 @@ private fun ForgeApp(ui: UiState, repo: RepoState, model: StudioViewModel) {
                         else Box(Modifier.weight(1f).fillMaxHeight(), contentAlignment = Alignment.TopCenter) {
                             Box(Modifier.widthIn(max = 900.dp).fillMaxWidth().fillMaxHeight()) {
                                 when (ui.screen) {
-                                    Screen.HOME -> if (!ui.archive.settings.onboarded && ui.archive.prompts.isEmpty() && !ui.hasKey)
+                                    Screen.HOME -> if (ui.firstRun)
                                         Onboarding(ui.hasKey && ui.catalog.isNotEmpty(), ui.loadingModels,
-                                            { language -> model.configure { it.copy(language = language) } }, model::connectOpenRouter, model::finishOnboarding)
+                                            { model.chooseLanguage(it) }, model::connectOpenRouter, model::finishOnboarding)
                                     else HomeContent(ui.concept, { action -> model.home(action) }, { model.show(Screen.STUDIO) })
                                     Screen.STUDIO -> StudioScreen(ui, model)
                                     Screen.EDITOR -> EditorScreen(ui, model, { import.launch(arrayOf("*/*")) }, export)
@@ -198,10 +199,13 @@ private fun ForgeApp(ui: UiState, repo: RepoState, model: StudioViewModel) {
                                     Screen.MASTER -> MasterScreen(ui, model)
                                     Screen.APP -> AppScreen(ui, model)
                                     Screen.ASSISTANT -> AssistantScreen(ui, model)
-                                    Screen.COMPARE -> CompareScreen(ui, model)
+                                    Screen.COMPARE -> CompareContent(ui.editor?.let { base ->
+                                        // What the editor holds now, not a copy taken when the screen was first opened.
+                                        ui.draft?.let { base.copy(title = it.title, body = it.text.text, format = it.format) } ?: base
+                                    }, ui.archive, model::show)
                                     Screen.ANALYTICS -> AnalyticsScreen(ui)
                                     Screen.SETTINGS -> SettingsScreen(ui, model, { model.exportBackup(export) }, { backup.launch(arrayOf("*/*")) })
-                                    Screen.HELP -> HelpScreen()
+                                    Screen.HELP -> HelpContent(model::show)
                                 }
                             }
                         }
@@ -209,10 +213,16 @@ private fun ForgeApp(ui: UiState, repo: RepoState, model: StudioViewModel) {
                 }
             }
             ui.repoConsent?.let { proposal ->
-                ui.repoAttachment?.let { attachment ->
+                proposal.plan.input.repo?.let { attachment ->
                     RepoConsentDialog(attachment, proposal.plan.input.profile.name,
                         proposal.estimate.setScale(6, java.math.RoundingMode.UP).stripTrailingZeros().toPlainString(),
                         model::dismissRepoConsent) { model.approveRepo(proposal) }
+                }
+            }
+            ui.assistConsent?.let { plan ->
+                plan.repo?.let { attachment ->
+                    RepoConsentDialog(attachment, plan.profile.name, plan.estimate.setScale(6, java.math.RoundingMode.UP).stripTrailingZeros().toPlainString(),
+                        model::dismissAssistConsent) { model.approveAssistRepo(plan) }
                 }
             }
             ui.proposal?.let { proposal ->
@@ -227,7 +237,7 @@ private fun ForgeApp(ui: UiState, repo: RepoState, model: StudioViewModel) {
                             "Бюджета может не хватить на все этапы. Выполненные этапы будут оплачены.",
                             "The budget may not cover every stage. Completed stages are still billed.",
                             "Бюджету може не вистачити на всі етапи. Виконані етапи буде оплачено.") + "\n") +
-                        plan.stages.joinToString("\n") { "${it.stage.title[language]} · ${it.model.id}" } +
+                        plan.stages.joinToString("\n") { "${it.stage.title[language]} · ${it.model.id}" } + repairNote(plan) +
                         if (plan.input.profile.openRouter) "" else "\n\n" + l("Тарифы собственного API проверяются на его стороне.", "Your API controls its own billing.", "Власний API контролює свої тарифи."),
                     l("Разрешить этот запуск", "Authorize this run", "Дозволити цей запуск"),
                     model::dismissProposal, { model.approve(proposal) }
@@ -248,7 +258,8 @@ private fun ForgeApp(ui: UiState, repo: RepoState, model: StudioViewModel) {
                 )
             }
             ui.pendingTemplate?.let { draft ->
-                TemplateValuesDialog(draft, model::dismissTemplate, model::applyTemplateValues)
+                VariablesDialog(draft.template.title, draft.template.body, draft.variables,
+                    l("Подставить в студию", "Apply to studio", "Підставити в студію"), model::dismissTemplate, model::applyTemplateValues)
             }
             ui.pendingEditor?.let {
                 Confirm(

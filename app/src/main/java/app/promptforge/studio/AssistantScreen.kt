@@ -23,7 +23,7 @@ fun AssistantScreen(ui: UiState, model: StudioViewModel) {
         Heading(Screen.ASSISTANT.title.local(), l(
             "Модель OpenRouter или вашего API отвечает на вопросы о промптах и предлагает готовые тексты.",
             "An OpenRouter or custom API model answers prompt questions and proposes ready texts.",
-            "Модель OpenRouter або вашого API відповідає на питання про промпти й пропонує готові тексти."))
+            "Модель OpenRouter або вашого API відповідає на питання про промпти й пропонує готові тексти."), help = HelpTopic.ASSISTANT)
         AssistantModel(ui, model)
         if (ui.chat.isEmpty()) Panel {
             Section(l("С чего начать", "Try asking", "З чого почати"))
